@@ -72,8 +72,12 @@ async function getUserData(session) {
         tags: a.tags || [],
         size: a.size || 0,
         author: a.author || session.username,
+        class: a.class || "actor",
+        emits: a.emits || [],
         consumes: a.consumes || [],
         autonomy: a.autonomy || {},
+        requires: a.requires || {},
+        renderMode: a.renderMode || "standard",
       })),
   };
 }

@@ -4,7 +4,7 @@
  * Provides a live, ephemeral catalog aggregated from all online users.
  */
 
-// Map<username, { actors: [{id, name, description, tags, size, author}], lastSeen: number, sseRes: response|null, grace: boolean }>
+// Map<username, { actors: [{id, name, description, tags, size, author, class, emits, consumes, autonomy, requires, renderMode}], lastSeen: number, sseRes: response|null, grace: boolean }>
 const online = new Map();
 
 const GRACE_PERIOD_MS = 5000; // 5 seconds
@@ -85,6 +85,12 @@ export function getOnlineCatalog() {
           tags: actor.tags || [],
           size: actor.size || 0,
           author: actor.author || username,
+          class: actor.class || "actor",
+          emits: actor.emits || [],
+          consumes: actor.consumes || [],
+          autonomy: actor.autonomy || {},
+          requires: actor.requires || {},
+          renderMode: actor.renderMode || "standard",
           seeders: 1,
           seederList: [username],
         });
