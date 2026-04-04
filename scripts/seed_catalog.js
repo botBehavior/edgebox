@@ -17,7 +17,7 @@ const catalog = {
       author: "dist",
       class: "agent-surface",
       emits: ["inference.complete", "inference.interrupt", "matter.publish"],
-      consumes: ["inference.token", "inference.result", "inference.error", "inference.status", "agent.directive"],
+      consumes: ["inference.token", "inference.result", "inference.error", "inference.status", "agent.directive", "agent.context.update"],
       autonomy: { "inference.*": "auto", "matter.publish": "confirm" },
       requires: { services: ["inference"] },
       renderMode: "dual"
@@ -95,6 +95,34 @@ const catalog = {
       emits: ["peer.connect", "peer.send", "peer.disconnect"],
       consumes: ["peer.message", "peer.connected", "peer.disconnected"],
       renderMode: "standard"
+    },
+    {
+      id: "agent-core",
+      name: "Agent",
+      description: "Orchestration layer — model lifecycle, event routing, actor coordination",
+      tags: ["agent", "orchestration"],
+      size: 106303,
+      author: "dist",
+      class: "agent-surface",
+      emits: ["inference.load", "actor.invoke"],
+      consumes: ["platform.*", "inference.status"],
+      autonomy: { "inference.load": "auto", "actor.invoke": "auto" },
+      requires: {},
+      renderMode: "dual"
+    },
+    {
+      id: "agent-context",
+      name: "Context",
+      description: "Aggregates events and user context for AI chat enrichment",
+      tags: ["agent", "context"],
+      size: 0,
+      author: "dist",
+      class: "agent-surface",
+      emits: ["agent.context.update"],
+      consumes: ["platform.*", "agent.directive"],
+      autonomy: { "agent.context.update": "auto" },
+      requires: {},
+      renderMode: "dual"
     }
   ]
 };
