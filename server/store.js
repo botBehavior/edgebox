@@ -186,7 +186,10 @@ const MARKETPLACE_DIR = join(DATA_DIR, "marketplace");
 export async function getCatalog() {
   try {
     const raw = await readFile(join(MARKETPLACE_DIR, "_catalog.json"), "utf-8");
-    return JSON.parse(raw);
+    const parsed = JSON.parse(raw);
+    // Handle both array format and {items:[]} format
+    if (Array.isArray(parsed)) return { items: parsed };
+    return parsed.items ? parsed : { items: [], ...parsed };
   } catch {
     return { items: [] };
   }

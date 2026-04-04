@@ -47,7 +47,7 @@ fi
 
 # Initialize empty marketplace catalog if missing
 if [ ! -f "$DATA_DIR/marketplace/_catalog.json" ]; then
-  echo '[]' > "$DATA_DIR/marketplace/_catalog.json"
+  echo '{"items":[]}' > "$DATA_DIR/marketplace/_catalog.json"
   echo "  Created empty marketplace catalog"
 fi
 
