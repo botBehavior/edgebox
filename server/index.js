@@ -1045,6 +1045,12 @@ async function handleMarketplaceReceive(req, res, session) {
       tags: meta.tags || [],
       size: wasmBytes.length,
       author: actorAuthor,
+      class: meta.class || "actor",
+      emits: meta.emits || [],
+      consumes: meta.consumes || [],
+      autonomy: meta.autonomy || {},
+      requires: meta.requires || {},
+      renderMode: meta.renderMode || "standard",
       source: { p2p: true, author: actorAuthor },
     });
     await writeFile(manifestPath, JSON.stringify(manifest, null, 2), "utf-8");
