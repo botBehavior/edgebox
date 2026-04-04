@@ -148,11 +148,23 @@ function extractNav(html) {
 function activateScripts(container) {
   const scripts = container.querySelectorAll("script");
   for (const old of scripts) {
+    // Skip data scripts (JSON, not executable)
+    if (old.type && old.type !== "text/javascript" && old.type !== "module") {
+      continue;
+    }
     const fresh = document.createElement("script");
     for (const attr of old.attributes) {
       fresh.setAttribute(attr.name, attr.value);
     }
-    fresh.textContent = old.textContent;
+    // Replace top-level let/const with var to avoid redeclaration errors on SPA navigation.
+    // var can be redeclared in the same scope; let/const cannot.
+    if (!old.src && old.textContent) {
+      fresh.textContent = old.textContent
+        .replace(/^([ \t]*)let /gm, "$1var ")
+        .replace(/^([ \t]*)const /gm, "$1var ");
+    } else {
+      fresh.textContent = old.textContent;
+    }
     old.replaceWith(fresh);
   }
 }
