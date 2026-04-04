@@ -14,6 +14,7 @@ const __dirname = dirname(fileURLToPath(import.meta.url));
 const ROOT_DIR = join(__dirname, "..");
 
 const PORT = parseInt(process.env.PORT || "3000", 10);
+const INVITE_CODE = process.env.INVITE_CODE || "";
 const USERNAME_RE = /^[a-z0-9_]{1,32}$/;
 
 const STATIC_FILES = {
@@ -103,13 +104,13 @@ function handleLoginPage(req, res, session) {
 
 function handleRegisterPage(req, res, session) {
   const error = new URL(req.url, "http://localhost").searchParams.get("error");
-  const msgs = { taken: "Username already taken", invalid: "Invalid username (lowercase, numbers, underscore, 1-32 chars)" };
+  const msgs = { taken: "Username already taken", invalid: "Invalid username (lowercase, numbers, underscore, 1-32 chars)", invite: "Invalid invite code" };
   const errorMsg = error ? `<p style="color:#dc2626">${msgs[error] || "Registration failed"}</p>` : "";
   const nav = renderNav(session);
   const content = `<div style="font-family:system-ui,sans-serif;max-width:400px;margin:4rem auto;padding:0 1rem">
 <style>h1{font-size:1.4rem}input,button{display:block;width:100%;padding:0.5rem;margin:0.5rem 0;border:1px solid #ccc;border-radius:4px;font-size:1rem;box-sizing:border-box}button{background:#2563eb;color:#fff;border:none;cursor:pointer}button:hover{background:#1d4ed8}a{color:#2563eb}</style>
 <h1>linkBox</h1>${errorMsg}
-<form method="POST" action="/auth/register"><input name="username" placeholder="Username" required autocomplete="username" pattern="[a-z0-9_]{1,32}"><input name="password" type="password" placeholder="Password" required autocomplete="new-password" minlength="1"><button type="submit">Register</button></form>
+<form method="POST" action="/auth/register"><input name="username" placeholder="Username" required autocomplete="username" pattern="[a-z0-9_]{1,32}"><input name="password" type="password" placeholder="Password" required autocomplete="new-password" minlength="1">${INVITE_CODE ? '<input name="invite" placeholder="Invite code" required>' : ""}<button type="submit">Register</button></form>
 <p>Already have an account? <a href="/login">Log in</a></p></div>`;
   setHeaders(res, 200, "text/html; charset=utf-8");
   res.end(buildPage("Register — linkBox", nav, content));
@@ -139,6 +140,12 @@ async function handleAuthRegister(req, res) {
   const params = new URLSearchParams(body);
   const username = params.get("username") || "";
   const password = params.get("password") || "";
+
+  if (INVITE_CODE && params.get("invite") !== INVITE_CODE) {
+    res.writeHead(302, { Location: "/register?error=invite" });
+    res.end();
+    return;
+  }
 
   if (!USERNAME_RE.test(username)) {
     res.writeHead(302, { Location: "/register?error=invalid" });
@@ -1108,6 +1115,13 @@ const server = createServer(async (req, res) => {
   const session = getSession(req);
 
   try {
+    // Health check
+    if (url === "/health") {
+      res.writeHead(200, { "Content-Type": "text/plain" });
+      res.end("ok");
+      return;
+    }
+
     // Home
     if (url === "/") {
       const target = session ? `/@${session.username}` : "/login";
@@ -1158,8 +1172,9 @@ const server = createServer(async (req, res) => {
     if (url === "/api/auth/register" && req.method === "POST") {
       const body = await readBody(req);
       let data; try { data = JSON.parse(body); } catch { setHeaders(res, 400, "application/json"); res.end(JSON.stringify({ ok: false, error: "Invalid JSON" })); return; }
-      const { username, password } = data;
+      const { username, password, invite } = data;
       if (!username || !password) { setHeaders(res, 400, "application/json"); res.end(JSON.stringify({ ok: false, error: "username and password required" })); return; }
+      if (INVITE_CODE && invite !== INVITE_CODE) { setHeaders(res, 403, "application/json"); res.end(JSON.stringify({ ok: false, error: "Invalid invite code" })); return; }
       if (!USERNAME_RE.test(username)) { setHeaders(res, 400, "application/json"); res.end(JSON.stringify({ ok: false, error: "Invalid username" })); return; }
       const existing = await getUser(username);
       if (existing) { setHeaders(res, 409, "application/json"); res.end(JSON.stringify({ ok: false, error: "Username taken" })); return; }
@@ -1765,4 +1780,9 @@ const server = createServer(async (req, res) => {
 
 server.listen(PORT, () => {
   console.log(`linkBox server running at http://localhost:${PORT}`);
+});
+
+process.on("SIGTERM", () => {
+  console.log("SIGTERM received, shutting down...");
+  server.close(() => process.exit(0));
 });

@@ -1,0 +1,20 @@
+[Unit]
+Description=linkBox Server
+After=network.target
+
+[Service]
+Type=simple
+User=linkbox
+WorkingDirectory=/opt/linkbox
+ExecStart=/usr/bin/node server/index.js
+Restart=on-failure
+RestartSec=5
+
+Environment=NODE_ENV=production
+Environment=PORT=3000
+Environment=DATA_DIR=/opt/linkbox/data
+# Set your invite code here:
+# Environment=INVITE_CODE=your-secret-code
+
+[Install]
+WantedBy=multi-user.target

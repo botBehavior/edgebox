@@ -1,0 +1,4 @@
+# Replace with your domain, or use :443 with a self-signed cert for IP-only access
+your-domain.com {
+    reverse_proxy localhost:3000
+}
