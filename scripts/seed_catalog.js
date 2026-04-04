@@ -1,5 +1,7 @@
-const fs = require("fs");
-const path = require("path");
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
 const dataDir = process.env.DATA_DIR || path.join(__dirname, "..", "data");
 const catalogPath = path.join(dataDir, "marketplace", "_catalog.json");
@@ -98,5 +100,21 @@ const catalog = {
 };
 
 fs.mkdirSync(path.join(dataDir, "marketplace", "actors"), { recursive: true });
+
+// Also copy dist actor wasm files to marketplace if available
+const distActors = path.join(dataDir, "boxes", "dist", "actors");
+const mktActors = path.join(dataDir, "marketplace", "actors");
+try {
+  for (const item of catalog.items) {
+    const src = path.join(distActors, `${item.id}.wasm`);
+    const dest = path.join(mktActors, `${item.author}_${item.id}.wasm`);
+    if (fs.existsSync(src) && !fs.existsSync(dest)) {
+      fs.copyFileSync(src, dest);
+      console.log("  Copied " + item.id + ".wasm");
+    }
+  }
+} catch (e) {
+  console.log("  (dist actors not available, skipping wasm copy)");
+}
 fs.writeFileSync(catalogPath, JSON.stringify(catalog, null, 2));
 console.log(catalog.items.length + " items written to " + catalogPath);
