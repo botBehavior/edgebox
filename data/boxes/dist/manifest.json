@@ -1,0 +1,101 @@
+{
+  "wasm": "box.wasm",
+  "assets": [],
+  "agent": {
+    "enabled": false,
+    "state": {},
+    "defaults": {
+      "autonomy": {}
+    }
+  },
+  "actors": [
+    {
+      "id": "tictactoe",
+      "wasm": "actors/tictactoe.wasm",
+      "name": "Tic-Tac-Toe",
+      "description": "Classic game — play against a bot or a friend over P2P",
+      "tags": ["game", "multiplayer"],
+      "size": 95632,
+      "author": "dist",
+      "class": "actor",
+      "emits": ["peer.connect", "peer.send", "peer.disconnect", "matter.publish"],
+      "consumes": ["peer.message", "peer.connected", "peer.disconnected"],
+      "renderMode": "standard",
+      "visibility": "public"
+    },
+    {
+      "id": "audio-player",
+      "wasm": "actors/audio-player.wasm",
+      "name": "Audio Player",
+      "description": "Play audio files from your box bundle",
+      "tags": ["media", "audio"],
+      "size": 82437,
+      "author": "dist",
+      "class": "micro-actor",
+      "emits": ["audio.play", "audio.pause"],
+      "consumes": [],
+      "renderMode": "standard",
+      "visibility": "public"
+    },
+    {
+      "id": "compose",
+      "wasm": "actors/compose.wasm",
+      "name": "Compose",
+      "description": "Create and publish posts to your feed",
+      "tags": ["social", "content"],
+      "size": 83081,
+      "author": "dist",
+      "class": "micro-actor",
+      "emits": ["matter.publish"],
+      "consumes": [],
+      "renderMode": "standard",
+      "visibility": "public"
+    },
+    {
+      "id": "echo",
+      "wasm": "actors/echo.wasm",
+      "name": "Echo",
+      "description": "Agent foundation proof of concept — event bus, capabilities, dual render, state sync",
+      "tags": ["agent", "foundation"],
+      "size": 73472,
+      "author": "dist",
+      "class": "agent-surface",
+      "emits": ["agent.state.sync"],
+      "consumes": ["platform.visitor"],
+      "renderMode": "dual",
+      "visibility": "public"
+    },
+    {
+      "id": "prompt",
+      "wasm": "actors/prompt.wasm",
+      "name": "Prompt",
+      "description": "Inference proof of concept — emits inference.complete, streams tokens, dual render",
+      "tags": ["agent", "inference"],
+      "size": 86853,
+      "author": "dist",
+      "class": "agent-surface",
+      "emits": ["inference.complete"],
+      "consumes": ["inference.token", "inference.result", "inference.error", "inference.status"],
+      "autonomy": { "inference.*": "auto" },
+      "requires": { "services": ["inference"] },
+      "renderMode": "dual",
+      "visibility": "public"
+    },
+    {
+      "id": "ai-chat",
+      "wasm": "actors/ai-chat.wasm",
+      "name": "AI Chat",
+      "description": "Conversational AI interface — streams inference responses in a chat UI",
+      "tags": ["agent", "inference", "chat"],
+      "size": 104027,
+      "author": "dist",
+      "class": "agent-surface",
+      "emits": ["inference.complete", "inference.interrupt", "matter.publish"],
+      "consumes": ["inference.token", "inference.result", "inference.error", "inference.status", "agent.directive"],
+      "autonomy": { "inference.*": "auto", "matter.publish": "confirm" },
+      "requires": { "services": ["inference"] },
+      "renderMode": "dual",
+      "visibility": "public"
+    }
+  ]
+}

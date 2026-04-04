@@ -1,0 +1,34 @@
+{
+  "_version": "1",
+  "profile": {
+    "username": "alice",
+    "displayName": "Alice Johnson",
+    "bio": "Designer, developer, and digital creator. Building things that matter.",
+    "avatarUrl": "https://example.com/avatars/alice.jpg"
+  },
+  "posts": [
+    {
+      "title": "Hello World",
+      "content": "This is my first post on linkBox. Excited to build something new.",
+      "createdAt": "2026-04-01"
+    },
+    {
+      "title": "On WebAssembly",
+      "content": "Wasm enables a new class of user-generated software that was previously impossible.",
+      "createdAt": "2026-03-28"
+    }
+  ],
+  "links": [
+    {
+      "label": "My Portfolio",
+      "url": "https://alicejohnson.dev"
+    },
+    {
+      "label": "GitHub",
+      "url": "https://github.com/alice"
+    }
+  ],
+  "viewer": {
+    "isOwner": false
+  }
+}

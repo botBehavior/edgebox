@@ -1,0 +1,57 @@
+{
+  "_version": "1",
+  "profile": {
+    "username": "mallory",
+    "displayName": "<script>alert('xss')</script>",
+    "bio": "<img onerror=alert(1) src=x> Visit my <b>page</b>",
+    "avatarUrl": "javascript:alert('avatar-xss')"
+  },
+  "posts": [
+    {
+      "title": "A \"great\" <em>post</em>",
+      "content": "Check this out: <script>document.cookie</script> and also \" onmouseover=\"alert(1)\"",
+      "createdAt": "2026-04-01"
+    }
+  ],
+  "links": [
+    {
+      "label": "<b>Click me</b>",
+      "url": "javascript:alert('xss')"
+    },
+    {
+      "label": "Safe Link",
+      "url": "https://example.com"
+    },
+    {
+      "label": "Data URL",
+      "url": "data:text/html,<script>alert(1)</script>"
+    },
+    {
+      "label": "VBScript",
+      "url": "vbscript:MsgBox(1)"
+    },
+    {
+      "label": "Mixed Case JS",
+      "url": "JaVaScRiPt:alert('mixed')"
+    },
+    {
+      "label": "Tab in scheme",
+      "url": "java\tscript:alert('tab')"
+    },
+    {
+      "label": "Null byte",
+      "url": "javascript\u0000:alert('null')"
+    },
+    {
+      "label": "NBSP prefix",
+      "url": "\u00A0javascript:alert('nbsp')"
+    },
+    {
+      "label": "Base64 data",
+      "url": "data:text/html;base64,PHNjcmlwdD5hbGVydCgxKTwvc2NyaXB0Pg=="
+    }
+  ],
+  "viewer": {
+    "isOwner": false
+  }
+}

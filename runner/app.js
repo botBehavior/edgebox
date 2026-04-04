@@ -1,0 +1,530 @@
+/**
+ * linkBox App Shell — SPA router + persistent services.
+ * Loaded once, persists across navigation.
+ * Intercepts link clicks, swaps page content without full reload.
+ * Hosts platform services (presence, P2P pool) that survive navigation.
+ */
+
+// --- Persistent Services (added in Phase 7B+) ---
+// window.__linkbox will be populated with services as they're built
+
+window.__linkbox = window.__linkbox || {};
+
+// --- SPA Router ---
+
+let _currentCleanup = null;
+
+/**
+ * Intercept same-origin <a> clicks for SPA navigation.
+ * Does NOT intercept: form submissions, ctrl/meta clicks, external links, download links.
+ */
+document.addEventListener("click", (e) => {
+  const anchor = e.target.closest("a[href]");
+  if (!anchor) return;
+  // Don't intercept modified clicks (new tab)
+  if (e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
+  // Don't intercept download links
+  if (anchor.hasAttribute("download")) return;
+  // Don't intercept target="_blank"
+  if (anchor.getAttribute("target") === "_blank") return;
+
+  const url = new URL(anchor.href, location.origin);
+  // Only intercept same-origin
+  if (url.origin !== location.origin) return;
+
+  e.preventDefault();
+  navigateTo(url.pathname + url.search);
+});
+
+/**
+ * Handle browser back/forward buttons.
+ */
+window.addEventListener("popstate", () => {
+  navigateTo(location.pathname + location.search, { pushState: false });
+});
+
+/**
+ * Navigate to a new URL without full page reload.
+ */
+async function navigateTo(url, { pushState = true } = {}) {
+  // 1. Cleanup current page
+  await cleanupCurrentPage();
+
+  // 2. Fetch new page HTML
+  let resp;
+  try {
+    resp = await fetch(url);
+  } catch (err) {
+    // Network error — fall back to full navigation
+    location.href = url;
+    return;
+  }
+
+  // 3. Handle redirects (fetch follows them transparently)
+  const finalUrl = new URL(resp.url).pathname + new URL(resp.url).search;
+
+  // 4. If not HTML, fall back to full navigation
+  const contentType = resp.headers.get("content-type") || "";
+  if (!contentType.includes("text/html")) {
+    location.href = url;
+    return;
+  }
+
+  const html = await resp.text();
+
+  // 5. Extract #app-content from response
+  const content = extractAppContent(html);
+  if (content === null) {
+    // No #app-content found — full page (login redirect, etc.)
+    location.href = url;
+    return;
+  }
+
+  // 6. Extract title
+  const title = extractTitle(html);
+
+  // 7. Update nav bar (session state may have changed)
+  const nav = extractNav(html);
+  if (nav !== null) {
+    const navEl = document.getElementById("linkbox-nav");
+    if (navEl) navEl.outerHTML = nav;
+  }
+
+  // 8. Swap content
+  const appContent = document.getElementById("app-content");
+  appContent.innerHTML = content;
+
+  // 9. Update URL and title
+  if (title) document.title = title;
+  if (pushState) history.pushState({}, "", finalUrl);
+  else if (finalUrl !== location.pathname + location.search) {
+    history.replaceState({}, "", finalUrl);
+  }
+
+  // 10. Scroll to top
+  window.scrollTo(0, 0);
+
+  // 11. Activate scripts in new content
+  activateScripts(appContent);
+
+  // 12. Initialize page
+  await initCurrentPage();
+}
+
+/**
+ * Extract innerHTML of #app-content from a full HTML string.
+ */
+function extractAppContent(html) {
+  const startMarker = '<div id="app-content">';
+  const endMarker = '</div><!-- /app-content -->';
+  const startIdx = html.indexOf(startMarker);
+  if (startIdx === -1) return null;
+  const contentStart = startIdx + startMarker.length;
+  const endIdx = html.indexOf(endMarker, contentStart);
+  if (endIdx === -1) return null;
+  return html.slice(contentStart, endIdx);
+}
+
+/**
+ * Extract <title> content from HTML string.
+ */
+function extractTitle(html) {
+  const match = html.match(/<title>([^<]*)<\/title>/);
+  return match ? match[1] : null;
+}
+
+/**
+ * Extract the full nav element from HTML string.
+ */
+function extractNav(html) {
+  const match = html.match(/<nav id="linkbox-nav"[^>]*>[\s\S]*?<\/nav>/);
+  return match ? match[0] : null;
+}
+
+/**
+ * Re-execute <script> tags in a container.
+ * innerHTML does not execute scripts; we clone them into fresh elements.
+ */
+function activateScripts(container) {
+  const scripts = container.querySelectorAll("script");
+  for (const old of scripts) {
+    const fresh = document.createElement("script");
+    for (const attr of old.attributes) {
+      fresh.setAttribute(attr.name, attr.value);
+    }
+    fresh.textContent = old.textContent;
+    old.replaceWith(fresh);
+  }
+}
+
+/**
+ * Cleanup the current page before navigating away.
+ * Destroys page-scoped resources. Does NOT touch persistent services.
+ */
+async function cleanupCurrentPage() {
+  try {
+    const br = await import("/runner/browser_runner.js");
+    if (br.cleanupAudio) br.cleanupAudio();
+    if (br.cleanupActors) br.cleanupActors();
+    if (br.cleanupPeer) br.cleanupPeer();
+  } catch {
+    // browser_runner may not be loaded yet on first page
+  }
+}
+
+/**
+ * Dispatch a platform event to actors via the event bus in browser_runner.js.
+ */
+async function dispatchToActors(event) {
+  try {
+    const br = await import("/runner/browser_runner.js");
+    if (br.dispatchPlatformEvent) br.dispatchPlatformEvent(event);
+  } catch {}
+}
+
+/**
+ * Initialize page-scoped behavior after content swap.
+ * Scripts are already activated by activateScripts().
+ * This handles any additional app-level initialization.
+ */
+async function initCurrentPage() {
+  // Dispatch platform.visitor event to actors on the new page
+  // (slight delay to allow actor scripts to initialize first)
+  setTimeout(() => {
+    const dataEl = document.getElementById("linkbox-data");
+    if (dataEl) {
+      try {
+        const pageData = JSON.parse(dataEl.textContent);
+        dispatchToActors({
+          type: "platform.visitor",
+          viewer: pageData.viewer || {},
+          profile: pageData.profile || {},
+        });
+      } catch {}
+    }
+  }, 500);
+}
+
+// --- Presence Service ---
+
+let _presenceES = null;
+let _liveCatalog = [];
+
+function startPresence() {
+  const userEl = document.getElementById("linkbox-user");
+  if (!userEl) return; // not logged in
+  let userData;
+  try { userData = JSON.parse(userEl.textContent); } catch { return; }
+  if (!userData || !userData.username) return;
+
+  const actors = encodeURIComponent(JSON.stringify(userData.actors || []));
+  _presenceES = new EventSource(`/api/presence?actors=${actors}`);
+
+  _presenceES.onmessage = (e) => {
+    let msg;
+    try { msg = JSON.parse(e.data); } catch { return; }
+
+    if (msg.type === "catalog.update") {
+      _liveCatalog = msg.catalog || [];
+      // Dispatch to DOM for marketplace page
+      window.dispatchEvent(new CustomEvent("linkbox-catalog-update", { detail: _liveCatalog }));
+      // Dispatch to actor event bus
+      dispatchToActors({ type: "platform.catalog", catalog: _liveCatalog });
+    }
+
+    if (msg.type === "seed.request") {
+      handleSeedRequest(msg, userData.username);
+    }
+  };
+
+  _presenceES.onerror = () => {
+    // EventSource auto-reconnects; nothing to do
+  };
+}
+
+async function handleSeedRequest(msg, myUsername) {
+  // Someone wants an actor we have — seed it to them via P2P
+  const { from, actorId, room } = msg;
+  if (!actorId || !room) return;
+
+  try {
+    // Fetch our local copy of the actor
+    const resp = await fetch(`/box-assets/${myUsername}/actors/${actorId}.wasm`);
+    if (!resp.ok) return;
+    const wasmBytes = new Uint8Array(await resp.arrayBuffer());
+
+    // Join the signaling room
+    await fetch("/api/signal/join", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ room }),
+    });
+
+    // Open SSE for signaling
+    const sigES = new EventSource(`/api/signal/events?room=${encodeURIComponent(room)}`);
+
+    // Create peer connection as the seeder (initiator)
+    const pc = new RTCPeerConnection({ iceServers: [{ urls: "stun:stun.l.google.com:19302" }] });
+    const dc = pc.createDataChannel("wasm-transfer");
+
+    dc.onopen = () => {
+      // Send the wasm in chunks
+      const CHUNK_SIZE = 12288;
+      const totalChunks = Math.ceil(wasmBytes.length / CHUNK_SIZE);
+      dc.send(JSON.stringify({
+        type: "wasm.offer",
+        id: actorId,
+        author: myUsername,
+        name: actorId,
+        size: wasmBytes.length,
+        chunks: totalChunks,
+      }));
+      // Wait for accept before sending chunks — handled in dc.onmessage
+      dc._wasmBytes = wasmBytes;
+      dc._totalChunks = totalChunks;
+    };
+
+    dc.onmessage = (e) => {
+      let msg;
+      try { msg = JSON.parse(e.data); } catch { return; }
+      if (msg.type === "wasm.accept") {
+        const bytes = dc._wasmBytes;
+        const totalChunks = dc._totalChunks;
+        const CHUNK_SIZE = 12288;
+        for (let i = 0; i < totalChunks; i++) {
+          const start = i * CHUNK_SIZE;
+          const chunk = bytes.slice(start, start + CHUNK_SIZE);
+          const b64 = btoa(String.fromCharCode(...chunk));
+          dc.send(JSON.stringify({ type: "wasm.chunk", index: i, data: b64 }));
+        }
+      }
+      if (msg.type === "wasm.complete" || msg.type === "wasm.reject" || msg.type === "wasm.error") {
+        // Transfer done, clean up
+        try { dc.close(); } catch {}
+        try { pc.close(); } catch {}
+        try { sigES.close(); } catch {}
+      }
+    };
+
+    pc.onicecandidate = (e) => {
+      if (e.candidate) {
+        fetch("/api/signal/send", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ room, type: "ice-candidate", payload: e.candidate }),
+        });
+      }
+    };
+
+    sigES.onmessage = (se) => {
+      let smsg;
+      try { smsg = JSON.parse(se.data); } catch { return; }
+      if (smsg.type === "answer" && smsg.payload) {
+        pc.setRemoteDescription(smsg.payload);
+      }
+      if (smsg.type === "ice-candidate" && smsg.payload) {
+        pc.addIceCandidate(smsg.payload);
+      }
+    };
+
+    // Create and send offer
+    const offer = await pc.createOffer();
+    await pc.setLocalDescription(offer);
+    await fetch("/api/signal/send", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ room, type: "offer", payload: offer }),
+    });
+  } catch {
+    // Seeding failed silently — requester will try next seeder
+  }
+}
+
+// --- Distribution Pool (requesting actors from seeders) ---
+
+window.__linkbox = window.__linkbox || {};
+
+window.__linkbox.requestActor = async function(actorId, author, seederList) {
+  if (!seederList || seederList.length === 0) return { ok: false, error: "No seeders available" };
+
+  for (const seeder of seederList) {
+    try {
+      const result = await requestFromSeeder(actorId, author, seeder);
+      if (result.ok) return result;
+    } catch {
+      continue; // try next seeder
+    }
+  }
+  return { ok: false, error: "All seeders failed" };
+};
+
+async function requestFromSeeder(actorId, author, seeder) {
+  // 1. Request seed via presence
+  const reqResp = await fetch("/api/presence/request", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ actorId, targetSeeder: seeder }),
+  });
+  const reqData = await reqResp.json();
+  if (!reqData.ok) return { ok: false, error: "Seed request failed" };
+  const room = reqData.room;
+
+  // 2. Join signaling room
+  await fetch("/api/signal/join", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ room }),
+  });
+
+  // 3. Open SSE for signaling
+  const sigES = new EventSource(`/api/signal/events?room=${encodeURIComponent(room)}`);
+
+  return new Promise((resolve) => {
+    let pc = null;
+    let timeout = setTimeout(() => {
+      cleanup();
+      resolve({ ok: false, error: "Timeout" });
+    }, 30000);
+
+    function cleanup() {
+      clearTimeout(timeout);
+      try { sigES.close(); } catch {}
+      try { if (pc) pc.close(); } catch {}
+    }
+
+    sigES.onmessage = async (e) => {
+      let msg;
+      try { msg = JSON.parse(e.data); } catch { return; }
+
+      if (msg.type === "offer" && msg.payload) {
+        // Seeder sent an offer, we respond
+        pc = new RTCPeerConnection({ iceServers: [{ urls: "stun:stun.l.google.com:19302" }] });
+
+        const chunks = [];
+        let offer = null;
+
+        pc.ondatachannel = (e) => {
+          const dc = e.channel;
+          dc.onmessage = (m) => {
+            let dmsg;
+            try { dmsg = JSON.parse(m.data); } catch { return; }
+
+            if (dmsg.type === "wasm.offer") {
+              offer = dmsg;
+              // Accept the transfer
+              dc.send(JSON.stringify({ type: "wasm.accept" }));
+            }
+
+            if (dmsg.type === "wasm.chunk") {
+              chunks[dmsg.index] = Uint8Array.from(atob(dmsg.data), c => c.charCodeAt(0));
+              // Check if all chunks received
+              if (offer && chunks.filter(Boolean).length === offer.chunks) {
+                finishTransfer(dc, chunks, offer);
+              }
+            }
+          };
+        };
+
+        pc.onicecandidate = (ev) => {
+          if (ev.candidate) {
+            fetch("/api/signal/send", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ room, type: "ice-candidate", payload: ev.candidate }),
+            });
+          }
+        };
+
+        await pc.setRemoteDescription(msg.payload);
+        const answer = await pc.createAnswer();
+        await pc.setLocalDescription(answer);
+        await fetch("/api/signal/send", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ room, type: "answer", payload: answer }),
+        });
+      }
+
+      if (msg.type === "ice-candidate" && msg.payload && pc) {
+        await pc.addIceCandidate(msg.payload);
+      }
+    };
+
+    async function finishTransfer(dc, chunks, offer) {
+      // Reassemble
+      let len = 0;
+      for (let i = 0; i < offer.chunks; i++) len += chunks[i].length;
+      const assembled = new Uint8Array(len);
+      let offset = 0;
+      for (let i = 0; i < offer.chunks; i++) {
+        assembled.set(chunks[i], offset);
+        offset += chunks[i].length;
+      }
+
+      // Validate
+      try {
+        if (assembled[0] !== 0x00 || assembled[1] !== 0x61 || assembled[2] !== 0x73 || assembled[3] !== 0x6d) {
+          throw new Error("Not a Wasm module");
+        }
+        const { instance } = await WebAssembly.instantiate(assembled, {});
+        const exp = Object.keys(instance.exports);
+        for (const r of ["init", "update", "render", "alloc", "dealloc"]) {
+          if (!exp.includes(r)) throw new Error("Missing export: " + r);
+        }
+      } catch (err) {
+        dc.send(JSON.stringify({ type: "wasm.error", reason: err.message }));
+        cleanup();
+        resolve({ ok: false, error: err.message });
+        return;
+      }
+
+      // Save to server
+      try {
+        const resp = await fetch("/api/marketplace/receive", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/octet-stream",
+            "X-Actor-Id": offer.id,
+            "X-Actor-Author": offer.author,
+          },
+          body: assembled,
+        });
+        const data = await resp.json();
+        if (data.ok) {
+          dc.send(JSON.stringify({ type: "wasm.complete" }));
+          cleanup();
+          resolve({ ok: true });
+        } else {
+          dc.send(JSON.stringify({ type: "wasm.error", reason: data.error }));
+          cleanup();
+          resolve({ ok: false, error: data.error });
+        }
+      } catch (err) {
+        dc.send(JSON.stringify({ type: "wasm.error", reason: err.message }));
+        cleanup();
+        resolve({ ok: false, error: err.message });
+      }
+    }
+  });
+}
+
+window.__linkbox.getCatalog = function() {
+  return _liveCatalog;
+};
+
+// --- Platform Tick ---
+
+setInterval(() => {
+  dispatchToActors({ type: "platform.tick", timestamp: Date.now() });
+}, 60000);
+
+/**
+ * Initialize the app shell on first page load.
+ */
+async function initApp() {
+  // Start presence SSE connection (persistent across navigation)
+  startPresence();
+}
+
+// Run on load
+initApp();

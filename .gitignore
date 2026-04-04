@@ -1,0 +1,33 @@
+# Rust build artifacts
+**/target/
+
+# Test/build outputs
+outputs/
+runner/box.wasm
+runner/test_staging.wasm
+
+# User-generated runtime data (recreated by registration/usage)
+data/users/
+data/profiles/
+data/subscriptions/
+data/layouts/
+data/marketplace/
+
+# Per-user compiled boxes (generated at runtime)
+# System boxes (default.wasm, dist/, _dslbox.wasm, etc.) are tracked
+data/boxes/alice/
+data/boxes/alice.wasm
+data/boxes/claude_agent/
+data/boxes/govspiders/
+data/boxes/govspiders.wasm
+data/boxes/testuser42/
+
+# Claude Code local settings (may contain credentials)
+.claude/settings.local.json
+
+# OS files
+Thumbs.db
+.DS_Store
+
+# Node
+node_modules/

@@ -1,0 +1,453 @@
+/**
+ * linkBox Code Generator
+ * Transforms a layout JSON spec into Rust source code for a Box.
+ *
+ * Usage as module: import { generateBoxSource, validateLayout } from './generate_box.js'
+ * Usage as CLI:    node scripts/generate_box.js <username>
+ */
+
+import { readFile, writeFile, mkdir } from "node:fs/promises";
+import { join, dirname } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const __dirname = dirname(fileURLToPath(import.meta.url));
+const ROOT_DIR = join(__dirname, "..");
+
+const VALID_TYPES = new Set(["text", "image", "posts", "link", "music", "actor"]);
+
+/**
+ * Escape a string for embedding inside a Rust string literal.
+ * Handles: \ → \\, " → \", newlines → \n, carriage returns → \r, null → \0
+ */
+function escapeRustString(s) {
+  if (!s) return "";
+  return s
+    .replace(/\\/g, "\\\\")
+    .replace(/"/g, '\\"')
+    .replace(/\n/g, "\\n")
+    .replace(/\r/g, "\\r")
+    .replace(/\0/g, "\\0");
+}
+
+// --- View fragment templates ---
+
+const FRAGMENTS = {
+  text: (node) => {
+    const content = escapeRustString(node.content || "");
+    const styles = [];
+    if (node.fontSize) styles.push(`font-size:${escapeRustString(node.fontSize)}`);
+    if (node.color) styles.push(`color:${escapeRustString(node.color)}`);
+    if (node.textAlign) styles.push(`text-align:${escapeRustString(node.textAlign)}`);
+    if (node.fontWeight) styles.push(`font-weight:${escapeRustString(node.fontWeight)}`);
+    if (node.fontStyle) styles.push(`font-style:${escapeRustString(node.fontStyle)}`);
+    const styleAttr = styles.length > 0 ? ` style=\\"${styles.join(";")}\\"` : "";
+    return `
+    // Text
+    html.push_str("<div${styleAttr}>");
+    html.push_str(&escape_html("${content}"));
+    html.push_str("</div>");`;
+  },
+
+  image: (node) => {
+    const src = escapeRustString(node.src || "");
+    const isExternal = (node.src || "").startsWith("http://") || (node.src || "").startsWith("https://");
+    if (isExternal) {
+      return `
+    // Image (external)
+    html.push_str(&format!("<img src=\\"{}\\" style=\\"max-width:100%;height:auto;display:block\\">", sanitize_url("${src}")));`;
+    }
+    // For bundled paths, sanitize_url will pass through relative paths like "assets/x.jpg"
+    // but block "javascript:" etc. The /box-assets/ prefix makes it a safe absolute path.
+    return `
+    // Image (bundled)
+    {
+        let img_src = sanitize_url("${src}");
+        if img_src != "#" {
+            html.push_str("<img src=\\"/box-assets/");
+            html.push_str(&escape_html(&input.profile.username));
+            html.push_str("/");
+            html.push_str(&escape_html(&img_src));
+            html.push_str("\\" style=\\"max-width:100%;height:auto;display:block\\">");
+        }
+    }`;
+  },
+
+  posts: (node) => {
+    const iter = node.limit
+      ? `input.posts.iter().take(${node.limit})`
+      : "&input.posts";
+    return `
+    // Posts
+    if !input.posts.is_empty() {
+        html.push_str("<section>");
+        for post in ${iter} {
+            html.push_str("<article>");
+            html.push_str(&format!("<h2>{}</h2>", escape_html(&post.title)));
+            html.push_str(&format!("<p>{}</p>", escape_html(&post.content)));
+            html.push_str(&format!("<time>{}</time>", escape_html(&post.created_at)));
+            html.push_str("</article>");
+        }
+        html.push_str("</section>");
+    }`;
+  },
+
+  link: (node) => {
+    const url = escapeRustString(node.url || "");
+    const label = escapeRustString(node.label || "");
+    const imageUrl = node.imageUrl ? escapeRustString(node.imageUrl) : null;
+    const imgIsExternal = (node.imageUrl || "").startsWith("http://") || (node.imageUrl || "").startsWith("https://");
+    let imgTag = "";
+    if (imageUrl) {
+      if (imgIsExternal) {
+        imgTag = `\n    html.push_str(&format!("<img src=\\"{}\\" style=\\"max-width:100%;height:auto;display:block;margin-bottom:0.5rem\\">", sanitize_url("${imageUrl}")));`;
+      } else {
+        imgTag = `\n    html.push_str("<img src=\\"/box-assets/");\n    html.push_str(&escape_html(&input.profile.username));\n    html.push_str("/${imageUrl}\\" style=\\"max-width:100%;height:auto;display:block;margin-bottom:0.5rem\\">");`;
+      }
+    }
+    return `
+    // Link${imgTag}
+    html.push_str("<a href=\\"");
+    html.push_str(&sanitize_url("${url}"));
+    html.push_str("\\" style=\\"display:block;text-decoration:none;color:inherit\\">");
+    html.push_str(&escape_html("${label}"));
+    html.push_str("</a>");`;
+  },
+
+  music: (node) => {
+    const title = escapeRustString(node.title || "Untitled");
+    const artist = escapeRustString(node.artist || "Unknown Artist");
+    const src = escapeRustString(node.src || "");
+    const artUrl = node.artUrl ? escapeRustString(node.artUrl) : null;
+    const srcIsExternal = (node.src || "").startsWith("http://") || (node.src || "").startsWith("https://");
+    const artIsExternal = (node.artUrl || "").startsWith("http://") || (node.artUrl || "").startsWith("https://");
+
+    let srcAttr;
+    if (srcIsExternal) {
+      srcAttr = `
+    html.push_str("<div class=\\"music-player\\" data-audio-src=\\"");
+    html.push_str(&sanitize_url("${src}"));
+    html.push_str("\\" data-audio-state=\\"paused\\" style=\\"display:flex;align-items:center;gap:0.75rem;padding:0.75rem;background:#f8f8f8;border-radius:8px\\">");`;
+    } else {
+      srcAttr = `
+    html.push_str("<div class=\\"music-player\\" data-audio-src=\\"/box-assets/");
+    html.push_str(&escape_html(&input.profile.username));
+    html.push_str("/${src}\\" data-audio-state=\\"paused\\" style=\\"display:flex;align-items:center;gap:0.75rem;padding:0.75rem;background:#f8f8f8;border-radius:8px\\">");`;
+    }
+
+    let fragment = `
+    // Music (Micro-Actor)${srcAttr}`;
+
+    if (artUrl) {
+      if (artIsExternal) {
+        fragment += `
+    html.push_str("<img src=\\"");
+    html.push_str(&sanitize_url("${artUrl}"));
+    html.push_str("\\" style=\\"width:64px;height:64px;object-fit:cover;border-radius:4px\\">");`;
+      } else {
+        fragment += `
+    html.push_str("<img src=\\"/box-assets/");
+    html.push_str(&escape_html(&input.profile.username));
+    html.push_str("/${artUrl}\\" style=\\"width:64px;height:64px;object-fit:cover;border-radius:4px\\">");`;
+      }
+    }
+
+    fragment += `
+    html.push_str("<div style=\\"flex:1;min-width:0\\">");
+    html.push_str("<div style=\\"font-weight:500\\">");
+    html.push_str(&escape_html("${title}"));
+    html.push_str("</div>");
+    html.push_str("<div style=\\"font-size:0.85rem;color:#666\\">");
+    html.push_str(&escape_html("${artist}"));
+    html.push_str("</div></div>");
+    html.push_str("<button data-audio-action=\\"toggle\\" style=\\"width:36px;height:36px;border-radius:50%;border:none;background:#2563eb;color:#fff;font-size:1rem;cursor:pointer\\">&#9654;</button>");
+    html.push_str("<div class=\\"progress-bar\\" data-audio-position=\\"0\\" data-audio-duration=\\"0\\" style=\\"flex:1;height:4px;background:#ddd;border-radius:2px;overflow:hidden\\">");
+    html.push_str("<div class=\\"progress-fill\\" style=\\"height:100%;width:0%;background:#2563eb;transition:width 0.3s\\"></div>");
+    html.push_str("</div></div>");`;
+
+    return fragment;
+  },
+
+  actor: (node) => {
+    const actorId = escapeRustString(node.actorId || "");
+    const configJson = escapeRustString(JSON.stringify(node.actorConfig || {}));
+    return `
+    // Actor mount point
+    html.push_str("<div data-actor=\\"${actorId}\\" data-actor-config='${configJson}' data-actor-user=\\"");
+    html.push_str(&escape_html(&input.profile.username));
+    html.push_str("\\"></div>");`;
+  },
+};
+
+/**
+ * Validate a layout spec. Returns { valid: true } or { valid: false, error: string }.
+ */
+export function validateLayout(spec) {
+  if (!spec || typeof spec !== "object") {
+    return { valid: false, error: "Layout spec must be an object" };
+  }
+  if (spec.boxType !== "personal") {
+    return { valid: false, error: `Unsupported boxType: "${spec.boxType}". Only "personal" is supported.` };
+  }
+  if (!Array.isArray(spec.layout) || spec.layout.length === 0) {
+    return { valid: false, error: "Layout must be a non-empty array" };
+  }
+
+  const columns = spec.grid?.columns || 12;
+
+  for (const node of spec.layout) {
+    if (!node.type || !VALID_TYPES.has(node.type)) {
+      return { valid: false, error: `Unknown layout type: "${node.type}". Valid types: ${[...VALID_TYPES].join(", ")}` };
+    }
+    const cls = node.class || "view";
+    if (cls === "actor" && node.type !== "actor") {
+      return { valid: false, error: `class "actor" is only allowed on actor type nodes` };
+    }
+    if (cls === "micro-actor" && node.type !== "music") {
+      return { valid: false, error: `class "micro-actor" is only allowed on music type` };
+    }
+    if (cls !== "view" && cls !== "micro-actor" && cls !== "actor") {
+      return { valid: false, error: `Unknown class: "${cls}". Supported: "view", "micro-actor", "actor".` };
+    }
+    if (node.type === "actor" && !node.actorId) {
+      return { valid: false, error: `Actor node requires an "actorId" field` };
+    }
+
+    // Type-specific validation (allow empty strings — sanitize_url/escape_html handle them)
+    if (node.type === "image" && node.src != null && typeof node.src !== "string") {
+      return { valid: false, error: `Image node "src" must be a string` };
+    }
+    if (node.type === "text" && node.content != null && typeof node.content !== "string") {
+      return { valid: false, error: `Text node "content" must be a string` };
+    }
+
+    // Grid bounds validation (only if grid fields present)
+    if (node.col != null) {
+      if (node.col < 1) {
+        return { valid: false, error: `Node col must be >= 1 (got ${node.col})` };
+      }
+      const span = node.colSpan || 1;
+      if (node.col + span - 1 > columns) {
+        return { valid: false, error: `Node at col ${node.col} with colSpan ${span} exceeds ${columns} columns` };
+      }
+    }
+  }
+
+  // Collision detection (only for grid layouts with positioned nodes)
+  if (spec.grid && spec.layout.some(n => n.col != null)) {
+    const maxRow = Math.max(...spec.layout.filter(n => n.visible !== false).map(n => (n.row || 1) + (n.rowSpan || 1) - 1));
+    const grid = Array.from({ length: maxRow + 1 }, () => new Array(columns + 1).fill(false));
+
+    for (let i = 0; i < spec.layout.length; i++) {
+      const n = spec.layout[i];
+      if (n.visible === false || n.col == null) continue;
+      const col = n.col;
+      const row = n.row || 1;
+      const cs = n.colSpan || 1;
+      const rs = n.rowSpan || 1;
+
+      for (let r = row; r < row + rs; r++) {
+        for (let c = col; c < col + cs; c++) {
+          if (r >= grid.length || c >= grid[0].length) continue;
+          if (grid[r][c]) {
+            return { valid: false, error: `Overlapping cells at row ${r}, col ${c}` };
+          }
+          grid[r][c] = true;
+        }
+      }
+    }
+  }
+
+  return { valid: true };
+}
+
+/**
+ * Generate Rust source code from a layout spec.
+ * @param {Object} spec - The layout specification
+ * @returns {string} Complete lib.rs source code
+ */
+// --- Theme presets ---
+const THEME_PRESETS = {
+  light:   { background: "#ffffff", textColor: "#1a1a1a", accentColor: "#2563eb", fontFamily: "system-ui, sans-serif", borderRadius: "8px" },
+  dark:    { background: "#1a1a2e", textColor: "#e0e0e0", accentColor: "#e94560", fontFamily: "system-ui, sans-serif", borderRadius: "8px" },
+  warm:    { background: "#faf5f0", textColor: "#3d2c1e", accentColor: "#c75c2e", fontFamily: "Georgia, serif", borderRadius: "6px" },
+  neon:    { background: "#0a0a0a", textColor: "#00ff88", accentColor: "#ff00ff", fontFamily: "monospace", borderRadius: "4px" },
+  minimal: { background: "#f8f8f8", textColor: "#333333", accentColor: "#333333", fontFamily: "system-ui, sans-serif", borderRadius: "0px" },
+};
+
+export { THEME_PRESETS };
+
+function resolveTheme(theme) {
+  if (!theme) return null;
+  const preset = theme.preset ? THEME_PRESETS[theme.preset] : {};
+  return {
+    background: theme.background || preset.background || "#ffffff",
+    backgroundImage: theme.backgroundImage || null,
+    textColor: theme.textColor || preset.textColor || "#1a1a1a",
+    accentColor: theme.accentColor || preset.accentColor || "#2563eb",
+    fontFamily: theme.fontFamily || preset.fontFamily || "system-ui, sans-serif",
+    borderRadius: theme.borderRadius || preset.borderRadius || "8px",
+    padding: theme.padding || "1.5rem",
+  };
+}
+
+function buildViewStyle(node) {
+  if (!node.style) return "";
+  const parts = [];
+  if (node.style.background) parts.push(`background:${escapeRustString(node.style.background)}`);
+  if (node.style.color) parts.push(`color:${escapeRustString(node.style.color)}`);
+  if (node.style.padding) parts.push(`padding:${escapeRustString(node.style.padding)}`);
+  if (node.style.borderRadius) parts.push(`border-radius:${escapeRustString(node.style.borderRadius)}`);
+  if (node.style.border) parts.push(`border:${escapeRustString(node.style.border)}`);
+  return parts.length > 0 ? "; " + parts.join("; ") : "";
+}
+
+export function generateBoxSource(spec) {
+  const validation = validateLayout(spec);
+  if (!validation.valid) {
+    throw new Error(validation.error);
+  }
+
+  const visibleNodes = spec.layout.filter((node) => node.visible !== false);
+  const hasGrid = !!spec.grid;
+  const theme = resolveTheme(spec.theme);
+
+  // Generate View fragments with optional grid wrappers + per-View styling
+  const fragments = visibleNodes.map((node) => {
+    const inner = FRAGMENTS[node.type](node);
+    const viewStyle = buildViewStyle(node);
+
+    if (hasGrid && node.col != null) {
+      const col = node.col;
+      const cs = node.colSpan || 1;
+      const row = node.row || 1;
+      const rs = node.rowSpan || 1;
+      return `
+    html.push_str("<div style=\\"grid-column:${col}/span ${cs}; grid-row:${row}/span ${rs}${viewStyle}\\">");
+${inner}
+    html.push_str("</div>");`;
+    }
+
+    if (viewStyle) {
+      return `
+    html.push_str("<div style=\\"${viewStyle.slice(2)}\\">");
+${inner}
+    html.push_str("</div>");`;
+    }
+
+    return inner;
+  });
+
+  // Grid container open/close
+  let gridOpen = "";
+  let gridClose = "";
+  if (hasGrid) {
+    const cols = spec.grid.columns || 12;
+    const gap = spec.grid.gap || "1rem";
+    gridOpen = `
+    html.push_str("<div style=\\"display:grid; grid-template-columns:repeat(${cols},1fr); gap:${gap}\\">");`;
+    gridClose = `
+    html.push_str("</div>");`;
+  }
+
+  // Theme CSS block
+  let themeBlock = "";
+  if (theme) {
+    const bgIsExternal = theme.backgroundImage && (theme.backgroundImage.startsWith("http://") || theme.backgroundImage.startsWith("https://"));
+    let bgImgRust = "";
+    if (theme.backgroundImage) {
+      if (bgIsExternal) {
+        bgImgRust = `background-image:url(${escapeRustString(theme.backgroundImage)}); background-size:cover; background-position:center; `;
+      } else {
+        // Bundle path — resolve at runtime via username
+        bgImgRust = `background-size:cover; background-position:center; `;
+        // We'll handle the URL separately in Rust
+      }
+    }
+
+    themeBlock = `
+    html.push_str("<style>");
+    html.push_str(":root{--box-bg:${escapeRustString(theme.background)};--box-text:${escapeRustString(theme.textColor)};--box-accent:${escapeRustString(theme.accentColor)};--box-font:${escapeRustString(theme.fontFamily)};--box-radius:${escapeRustString(theme.borderRadius)};}");`;
+
+    if (theme.backgroundImage && !bgIsExternal) {
+      // Bundle image — need runtime username for URL
+      themeBlock += `
+    html.push_str("body{background:var(--box-bg);color:var(--box-text);font-family:var(--box-font);margin:0;padding:${escapeRustString(theme.padding)};background-image:url(/box-assets/");
+    html.push_str(&escape_html(&input.profile.username));
+    html.push_str("/${escapeRustString(theme.backgroundImage)});background-size:cover;background-position:center;}");`;
+    } else {
+      themeBlock += `
+    html.push_str("body{background:var(--box-bg);color:var(--box-text);font-family:var(--box-font);margin:0;padding:${escapeRustString(theme.padding)};${bgImgRust}}");`;
+    }
+
+    themeBlock += `
+    html.push_str("a{color:var(--box-accent);}");
+    html.push_str("img{max-width:100%;height:auto;}");
+    html.push_str("@media(max-width:640px){body{padding:1rem;}[style*=grid]{display:flex!important;flex-direction:column!important;gap:1rem!important;}[style*=grid]>div{grid-column:auto!important;grid-row:auto!important;width:100%!important;padding:0.75rem;}}");
+    html.push_str("</style>");`;
+  }
+
+  return `#[path = "../../../sdk/box_sdk.rs"]
+mod sdk;
+#[path = "../../../sdk/escape.rs"]
+mod escape;
+
+use escape::{escape_html, sanitize_url};
+use sdk::Input;
+
+fn render_page(input: Input) -> String {
+    let mut html = String::with_capacity(4096);
+
+    html.push_str("<!DOCTYPE html><html><head>");
+    html.push_str("<meta charset=\\"utf-8\\">");
+    html.push_str("<meta name=\\"viewport\\" content=\\"width=device-width, initial-scale=1\\">");
+    html.push_str(&format!("<title>@{}</title>", escape_html(&input.profile.username)));
+    html.push_str("</head><body>");
+${themeBlock}
+${gridOpen}
+${fragments.join("\n")}
+${gridClose}
+    html.push_str("</body></html>");
+    html
+}
+`;
+}
+
+/**
+ * Default layout matching box_v1 behavior (no grid — backward compat).
+ */
+export const DEFAULT_LAYOUT = {
+  boxType: "personal",
+  grid: { columns: 12, gap: "1rem" },
+  layout: [
+    { type: "text", class: "view", col: 1, colSpan: 12, row: 1, rowSpan: 1, content: "Welcome", fontSize: "2rem", fontWeight: "bold", textAlign: "center" },
+    { type: "posts", class: "view", col: 1, colSpan: 12, row: 2, rowSpan: 1 },
+  ],
+};
+
+// --- CLI ---
+
+const args = process.argv.slice(2);
+if (args.length > 0) {
+  const username = args[0];
+  const layoutPath = join(ROOT_DIR, "data", "layouts", `${username}.json`);
+  const stagingDir = join(ROOT_DIR, "boxes", "generated", "_staging", "src");
+
+  try {
+    let spec;
+    try {
+      const raw = await readFile(layoutPath, "utf-8");
+      spec = JSON.parse(raw);
+    } catch {
+      console.log(`No layout found for ${username}, using default`);
+      spec = DEFAULT_LAYOUT;
+    }
+
+    const source = generateBoxSource(spec);
+    await mkdir(stagingDir, { recursive: true });
+    await writeFile(join(stagingDir, "lib.rs"), source, "utf-8");
+    console.log(`Generated lib.rs for @${username} (${spec.layout.length} nodes)`);
+  } catch (e) {
+    console.error(`Error: ${e.message}`);
+    process.exit(1);
+  }
+}

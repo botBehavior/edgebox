@@ -1,0 +1,15 @@
+{
+  "name": "linkbox",
+  "version": "0.1.0",
+  "type": "module",
+  "description": "User-generated WebAssembly execution platform",
+  "scripts": {
+    "start": "node server/index.js",
+    "build": "bash scripts/build_box.sh",
+    "test": "bash scripts/run_tests.sh",
+    "check": "bash scripts/check_prereqs.sh"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  }
+}

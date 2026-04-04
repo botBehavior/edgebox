@@ -1,0 +1,13 @@
+{
+  "_version": "1",
+  "profile": {
+    "username": "ghost",
+    "displayName": "",
+    "bio": ""
+  },
+  "posts": [],
+  "links": [],
+  "viewer": {
+    "isOwner": false
+  }
+}

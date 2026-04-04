@@ -1,0 +1,24 @@
+{
+  "_version": "1",
+  "profile": {
+    "username": "closer",
+    "displayName": "Test User",
+    "bio": "My bio contains </script><script>alert('injected')</script> and more text"
+  },
+  "posts": [
+    {
+      "title": "Post with </script> in title",
+      "content": "Content with </script><script>document.cookie</script> injection",
+      "createdAt": "2026-04-01"
+    }
+  ],
+  "links": [
+    {
+      "label": "Normal Link",
+      "url": "https://example.com"
+    }
+  ],
+  "viewer": {
+    "isOwner": false
+  }
+}

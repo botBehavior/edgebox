@@ -1,0 +1,714 @@
+/**
+ * Browser entry point for client-side Box execution.
+ * Progressive enhancement: SSR HTML is already in the DOM.
+ * The browser runner re-renders via Wasm for interactivity.
+ *
+ * Also manages Micro-Actor resources (audio playback).
+ * The Box outputs HTML with data-audio-* attributes;
+ * this module manages the actual Audio instances.
+ */
+import { runBox } from "./box_runtime.js";
+
+// --- Audio Resource Manager (Micro-Actor bridge) ---
+// One global Audio instance. The Box never touches the Audio API.
+
+let _activeAudio = null;
+let _activePlayer = null;
+let _animFrame = null;
+let _listeners = [];
+
+function cleanupAudio() {
+  if (_activeAudio) {
+    _activeAudio.pause();
+    _activeAudio.src = "";
+    _activeAudio = null;
+  }
+  if (_animFrame) {
+    cancelAnimationFrame(_animFrame);
+    _animFrame = null;
+  }
+  if (_activePlayer) {
+    _activePlayer.setAttribute("data-audio-state", "paused");
+    _activePlayer = null;
+  }
+  for (const { el, event, fn } of _listeners) {
+    el.removeEventListener(event, fn);
+  }
+  _listeners = [];
+}
+
+function initAudioPlayers(container) {
+  const players = container.querySelectorAll("[data-audio-src]");
+  for (const player of players) {
+    const toggleBtn = player.querySelector("[data-audio-action='toggle']");
+    if (!toggleBtn) continue;
+    const handler = () => togglePlayback(player);
+    toggleBtn.addEventListener("click", handler);
+    _listeners.push({ el: toggleBtn, event: "click", fn: handler });
+  }
+}
+
+function togglePlayback(playerEl) {
+  const src = playerEl.getAttribute("data-audio-src");
+  // Allow /box-assets/ (bundled) and https:// (external) URLs
+  if (!src) return;
+  if (!src.startsWith("/box-assets/") && !src.startsWith("https://") && !src.startsWith("http://")) return;
+
+  // If this player is already playing, pause
+  if (_activePlayer === playerEl && _activeAudio && !_activeAudio.paused) {
+    _activeAudio.pause();
+    playerEl.setAttribute("data-audio-state", "paused");
+    updateButtonIcon(playerEl, false);
+    return;
+  }
+
+  // Stop any current playback
+  if (_activeAudio) {
+    _activeAudio.pause();
+    if (_activePlayer) {
+      _activePlayer.setAttribute("data-audio-state", "paused");
+      updateButtonIcon(_activePlayer, false);
+    }
+  }
+
+  // Create or reuse Audio
+  if (!_activeAudio) _activeAudio = new Audio();
+  _activeAudio.src = src;
+  _activePlayer = playerEl;
+
+  _activeAudio.play().then(() => {
+    playerEl.setAttribute("data-audio-state", "playing");
+    updateButtonIcon(playerEl, true);
+    startProgressUpdates(playerEl);
+  }).catch(() => {
+    playerEl.setAttribute("data-audio-state", "paused");
+  });
+
+  _activeAudio.onended = () => {
+    playerEl.setAttribute("data-audio-state", "paused");
+    updateButtonIcon(playerEl, false);
+  };
+}
+
+function updateButtonIcon(playerEl, isPlaying) {
+  const btn = playerEl.querySelector("[data-audio-action='toggle']");
+  if (btn) btn.innerHTML = isPlaying ? "\u23F8" : "\u25B6";
+}
+
+function startProgressUpdates(playerEl) {
+  if (_animFrame) cancelAnimationFrame(_animFrame);
+  function update() {
+    if (!_activeAudio || _activePlayer !== playerEl) return;
+    const bar = playerEl.querySelector("[data-audio-position]");
+    if (bar) {
+      bar.setAttribute("data-audio-position", String(Math.floor(_activeAudio.currentTime)));
+      bar.setAttribute("data-audio-duration", String(Math.floor(_activeAudio.duration || 0)));
+      const pct = _activeAudio.duration ? (_activeAudio.currentTime / _activeAudio.duration) * 100 : 0;
+      const fill = bar.querySelector(".progress-fill");
+      if (fill) fill.style.width = pct + "%";
+    }
+    _animFrame = requestAnimationFrame(update);
+  }
+  update();
+}
+
+// --- Box Mounting ---
+
+/**
+ * Fetch a Box, execute it with the given input, and mount the output HTML.
+ * Also initializes Micro-Actor audio players in the rendered content.
+ */
+export async function mountBox({ wasmUrl, inputJson, containerId }) {
+  const container = document.getElementById(containerId);
+  if (!container) {
+    throw new Error(`Container #${containerId} not found`);
+  }
+
+  if (typeof WebAssembly === "undefined") {
+    // SSR HTML stays in place; still init audio on SSR content
+    initAudioPlayers(container);
+    return;
+  }
+
+  const resp = await fetch(wasmUrl);
+  if (!resp.ok) {
+    throw new Error(`Failed to fetch Box: ${resp.status}`);
+  }
+  const wasmBytes = await resp.arrayBuffer();
+
+  const outputStr = await runBox(wasmBytes, inputJson);
+  const output = JSON.parse(outputStr);
+
+  if (output.error) {
+    throw new Error(`Box error: ${output.error}`);
+  }
+
+  if (typeof output.html !== "string") {
+    throw new Error("Box returned invalid output schema");
+  }
+
+  // Cleanup previous state before re-rendering
+  cleanupAudio();
+  cleanupActors();
+
+  // Replace container content with client-rendered HTML
+  container.innerHTML = output.html;
+
+  // Initialize legacy Micro-Actor audio players (data-attribute protocol)
+  initAudioPlayers(container);
+
+  // Initialize formal Actors (init/update/render Wasm modules)
+  await initActors(container);
+}
+
+// --- Formal Actor System ---
+
+let _actorInstances = []; // { element, instance, actorId, consumes, autonomy, cleanup }
+
+// --- Inference Service ---
+
+let _inferenceBridge = null; // lazy-loaded inference_bridge.js module
+let _inferenceRequests = new Map(); // requestId → { actorInstance, actorEl, autonomy }
+
+function cleanupActors() {
+  for (const entry of _actorInstances) {
+    if (entry.instance) entry.instance.destroy();
+    if (entry.cleanup) entry.cleanup();
+  }
+  _actorInstances = [];
+}
+
+async function initActors(container) {
+  const mounts = container.querySelectorAll("[data-actor]");
+  for (const el of mounts) {
+    const actorId = el.getAttribute("data-actor");
+    const rawConfig = el.getAttribute("data-actor-config") || "{}";
+    const user = el.getAttribute("data-actor-user") || "";
+
+    if (!actorId || !user) continue;
+
+    try {
+      // Enrich config with viewer's username (from linkbox-data or nav)
+      let config;
+      try { config = JSON.parse(rawConfig); } catch { config = {}; }
+      // Try to get viewer username from the page's data block
+      const dataEl = document.getElementById("linkbox-data");
+      if (dataEl) {
+        try {
+          const pageData = JSON.parse(dataEl.textContent);
+          if (pageData.profile?.username) config.pageOwner = pageData.profile.username;
+          if (pageData.viewer?.isOwner && pageData.profile?.username) config.username = pageData.profile.username;
+        } catch {}
+      }
+      // Also try nav bar for logged-in username
+      const navUser = document.querySelector("#linkbox-nav span[style*='color:#aaa']");
+      if (navUser && navUser.textContent.startsWith("@")) {
+        config.username = navUser.textContent.slice(1);
+      }
+      const configJson = JSON.stringify(config);
+
+      const { createActor } = await import("/runner/actor_runtime.js");
+
+      // Fetch Actor wasm from bundle (cache-bust with timestamp)
+      const wasmUrl = `/box-assets/${user}/actors/${actorId}.wasm?v=${Date.now()}`;
+      const resp = await fetch(wasmUrl);
+      if (!resp.ok) {
+        el.innerHTML = `<div style="color:#dc2626;font-size:0.85rem">Actor "${actorId}" not found</div>`;
+        continue;
+      }
+      const wasmBytes = await resp.arrayBuffer();
+
+      // Read capability metadata from manifest (embedded in page)
+      let actorConsumes = [];
+      let actorAutonomy = {};
+      const userEl = document.getElementById("linkbox-user");
+      if (userEl) {
+        try {
+          const userData = JSON.parse(userEl.textContent);
+          const actorMeta = (userData.actors || []).find((a) => a.id === actorId);
+          if (actorMeta) {
+            actorConsumes = actorMeta.consumes || [];
+            actorAutonomy = actorMeta.autonomy || {};
+          }
+        } catch {}
+      }
+
+      // Create Actor instance
+      const instance = await createActor(wasmBytes, configJson);
+      const result = instance.render();
+      el.innerHTML = result.html;
+      processCommands(result.commands, instance, el, actorAutonomy);
+
+      // Wire events: clicks on elements with data-actor-event
+      const clickHandler = (e) => {
+        const target = e.target.closest("[data-actor-event]");
+        if (!target) return;
+        const eventJson = target.getAttribute("data-actor-event");
+        if (!eventJson) return;
+        const result = instance.update(eventJson);
+        el.innerHTML = result.html;
+        processCommands(result.commands, instance, el, actorAutonomy);
+      };
+      el.addEventListener("click", clickHandler);
+
+      // Wire input events for form fields with data-actor-input
+      el.addEventListener("input", (e) => {
+        const target = e.target.closest("[data-actor-input]");
+        if (!target) return;
+        const field = target.getAttribute("data-actor-input");
+        const result = instance.update(JSON.stringify({ type: "input", field, value: target.value }));
+        processCommands(result.commands, instance, el, actorAutonomy);
+      });
+
+      // Wire change events for selects
+      el.addEventListener("change", (e) => {
+        const target = e.target.closest("[data-actor-change]");
+        if (!target) return;
+        const field = target.getAttribute("data-actor-change");
+        const result = instance.update(JSON.stringify({ type: "change", field, value: target.value }));
+        el.innerHTML = result.html;
+        processCommands(result.commands, instance, el, actorAutonomy);
+      });
+
+      _actorInstances.push({
+        element: el,
+        instance,
+        actorId,
+        consumes: actorConsumes,
+        autonomy: actorAutonomy,
+        cleanup: () => el.removeEventListener("click", clickHandler),
+      });
+    } catch (e) {
+      el.innerHTML = `<div style="color:#dc2626;font-size:0.85rem">Actor error: ${e.message}</div>`;
+    }
+  }
+}
+
+/**
+ * Resolve autonomy grant for a command type.
+ * Checks actor-specific autonomy, supports wildcard matching.
+ * Falls back to "auto" for backward compatibility.
+ */
+function resolveAutonomy(cmdType, autonomy) {
+  if (!autonomy || typeof autonomy !== "object") return "auto";
+  // Direct match
+  if (autonomy[cmdType]) return autonomy[cmdType];
+  // Wildcard match: "peer.*" matches "peer.connect"
+  for (const [key, value] of Object.entries(autonomy)) {
+    if (key.endsWith(".*") && cmdType.startsWith(key.slice(0, -1))) return value;
+  }
+  return "auto";
+}
+
+function processCommands(commands, actorInstance, actorEl, autonomy) {
+  if (!commands || !Array.isArray(commands)) return;
+  for (const cmd of commands) {
+    const grant = resolveAutonomy(cmd.type, autonomy);
+    if (grant === "never") continue;
+    if (grant === "confirm") {
+      // Show inline confirmation prompt
+      const confirmEl = document.createElement("div");
+      confirmEl.style.cssText = "padding:0.5rem;margin:0.25rem 0;background:#fef3c7;border:1px solid #f59e0b;border-radius:4px;font-size:0.85rem;font-family:system-ui,sans-serif;display:flex;align-items:center;gap:0.5rem";
+      confirmEl.innerHTML = `<span style="flex:1">${cmd.type} requested</span><button style="padding:0.2rem 0.6rem;background:#059669;color:#fff;border:none;border-radius:3px;cursor:pointer;font-size:0.8rem">Allow</button><button style="padding:0.2rem 0.6rem;background:#dc2626;color:#fff;border:none;border-radius:3px;cursor:pointer;font-size:0.8rem">Deny</button>`;
+      const [allowBtn, denyBtn] = confirmEl.querySelectorAll("button");
+      allowBtn.onclick = () => { confirmEl.remove(); executeCommand(cmd, actorInstance, actorEl); };
+      denyBtn.onclick = () => {
+        confirmEl.remove();
+        try {
+          const result = actorInstance.update(JSON.stringify({ type: "command.denied", command: cmd.type }));
+          actorEl.innerHTML = result.html;
+        } catch {}
+      };
+      actorEl.insertAdjacentElement("afterend", confirmEl);
+      continue;
+    }
+    executeCommand(cmd, actorInstance, actorEl);
+  }
+}
+
+function executeCommand(cmd, actorInstance, actorEl) {
+    switch (cmd.type) {
+      case "audio.play":
+        if (cmd.src && (cmd.src.startsWith("/box-assets/") || cmd.src.startsWith("https://") || cmd.src.startsWith("http://"))) {
+          if (!_activeAudio) _activeAudio = new Audio();
+          if (_activeAudio.src !== cmd.src && !_activeAudio.src.endsWith(cmd.src)) {
+            _activeAudio.src = cmd.src;
+          }
+          _activeAudio.play().catch(() => {});
+        }
+        break;
+      case "audio.pause":
+        if (_activeAudio) _activeAudio.pause();
+        break;
+      case "matter.publish":
+        if (cmd.matter && actorInstance && actorEl) {
+          fetch("/api/matter", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(cmd.matter),
+          })
+            .then((r) => r.json())
+            .then((data) => {
+              if (data.ok) {
+                const result = actorInstance.update(JSON.stringify({ type: "publish.success" }));
+                actorEl.innerHTML = result.html;
+                // Dispatch platform.matter event to all consuming actors
+                dispatchPlatformEvent({ type: "platform.matter", matter: cmd.matter });
+              } else {
+                const result = actorInstance.update(JSON.stringify({ type: "publish.error", error: data.error || "Failed" }));
+                actorEl.innerHTML = result.html;
+              }
+            })
+            .catch((e) => {
+              const result = actorInstance.update(JSON.stringify({ type: "publish.error", error: e.message }));
+              actorEl.innerHTML = result.html;
+            });
+        }
+        break;
+      case "peer.connect":
+        if (cmd.room) handlePeerConnect(cmd.room, actorInstance, actorEl);
+        break;
+      case "peer.send":
+        if (cmd.payload) handlePeerSend(cmd.payload);
+        break;
+      case "peer.disconnect":
+        handlePeerDisconnect();
+        break;
+      case "agent.state.sync":
+        if (cmd.delta) {
+          fetch("/api/agent/state", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ delta: cmd.delta }),
+          }).catch(() => {});
+        }
+        break;
+      case "inference.complete":
+        handleInferenceComplete(cmd, actorInstance, actorEl);
+        break;
+      case "inference.load":
+        ensureInferenceBridge().then((bridge) => {
+          if (bridge) bridge.loadModel(cmd.model || undefined);
+        });
+        break;
+      case "inference.interrupt":
+        ensureInferenceBridge().then((bridge) => {
+          if (bridge) bridge.interruptInference();
+        });
+        break;
+      case "agent.directive.send":
+        if (cmd.directive) {
+          dispatchPlatformEvent({ type: "agent.directive", ...cmd.directive });
+        }
+        break;
+      case "actor.invoke":
+        if (cmd.targetActor && cmd.event) {
+          const target = _actorInstances.find((e) => e.actorId === cmd.targetActor);
+          if (target) {
+            try {
+              const r = target.instance.update(JSON.stringify(cmd.event));
+              target.element.innerHTML = r.html;
+              processCommands(r.commands, target.instance, target.element, target.autonomy);
+            } catch {}
+          }
+        }
+        break;
+      case "manifest.fetch":
+        if (cmd.username) {
+          fetch(`/@${cmd.username}/manifest`)
+            .then((r) => r.json())
+            .then((data) => dispatchPlatformEvent({
+              type: "manifest.result", requestId: cmd.requestId, username: cmd.username, manifest: data
+            }))
+            .catch((e) => dispatchPlatformEvent({
+              type: "manifest.error", requestId: cmd.requestId, error: e.message
+            }));
+        }
+        break;
+    }
+}
+
+/**
+ * Lazy-load the inference bridge module.
+ */
+async function ensureInferenceBridge() {
+  if (_inferenceBridge) return _inferenceBridge;
+  try {
+    _inferenceBridge = await import("/runner/inference_bridge.js");
+    _inferenceBridge.setEventCallback(handleInferenceEvent);
+    return _inferenceBridge;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Handle inference.complete command: track the request and forward to bridge.
+ */
+async function handleInferenceComplete(cmd, actorInstance, actorEl) {
+  const bridge = await ensureInferenceBridge();
+  if (!bridge) return;
+
+  const requestId = cmd.requestId || `inf-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+
+  // Track which actor made this request so we can route results back
+  _inferenceRequests.set(requestId, { actorInstance, actorEl });
+
+  bridge.requestInference({
+    requestId,
+    prompt: cmd.prompt,
+    messages: cmd.messages,
+    options: cmd.options,
+  });
+}
+
+/**
+ * Handle messages from the inference Worker, routing them back to the requesting actor.
+ */
+function handleInferenceEvent(msg) {
+  if (!msg || !msg.type) return;
+
+  // Status events go to all actors that consume inference.*
+  if (msg.type === "status" || msg.type === "load.progress" || msg.type === "load.ready" || msg.type === "load.error") {
+    const status = msg.type === "load.ready" ? "ready" : msg.type === "load.error" ? "error" : "loading";
+    const event = { type: "inference.status", status };
+    if (msg.progress) event.progress = msg.progress;
+    if (msg.error) event.error = msg.error;
+    if (msg.mock !== undefined) event.mock = msg.mock;
+    dispatchPlatformEvent(event);
+    return;
+  }
+
+  // Token, result, error events go to the specific requesting actor
+  const requestId = msg.requestId;
+  if (!requestId) return;
+
+  const entry = _inferenceRequests.get(requestId);
+  if (!entry || !entry.actorInstance) return;
+
+  const eventType = msg.type === "token" ? "inference.token"
+    : msg.type === "result" ? "inference.result"
+    : msg.type === "error" ? "inference.error"
+    : null;
+
+  if (!eventType) return;
+
+  try {
+    const event = { type: eventType, requestId };
+    if (msg.token !== undefined) event.token = msg.token;
+    if (msg.text !== undefined) event.text = msg.text;
+    if (msg.done !== undefined) event.done = msg.done;
+    if (msg.error !== undefined) event.error = msg.error;
+
+    const result = entry.actorInstance.update(JSON.stringify(event));
+    entry.actorEl.innerHTML = result.html;
+    processCommands(result.commands, entry.actorInstance, entry.actorEl,
+      _actorInstances.find((a) => a.instance === entry.actorInstance)?.autonomy || {});
+
+    // Clean up completed/errored requests
+    if (msg.done || msg.type === "error") {
+      _inferenceRequests.delete(requestId);
+    }
+  } catch {}
+}
+
+// --- P2P Module (WebRTC DataChannel + SSE Signaling) ---
+
+let _peerRoom = null;
+let _peerConnection = null;
+let _dataChannel = null;
+let _eventSource = null;
+let _peerActorInstance = null;
+let _peerActorEl = null;
+let _peerActorAutonomy = {};
+let _isInitiator = false;
+let _peerOpponentName = "";
+
+const RTC_CONFIG = { iceServers: [{ urls: "stun:stun.l.google.com:19302" }] };
+
+function cleanupPeer() {
+  if (_dataChannel) { try { _dataChannel.close(); } catch {} _dataChannel = null; }
+  if (_peerConnection) { try { _peerConnection.close(); } catch {} _peerConnection = null; }
+  if (_eventSource) { _eventSource.close(); _eventSource = null; }
+  if (_peerRoom) {
+    fetch("/api/signal/leave", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ room: _peerRoom }),
+    }).catch(() => {});
+  }
+  _peerRoom = null;
+  _peerActorInstance = null;
+  _peerActorEl = null;
+}
+
+async function handlePeerConnect(room, actorInstance, actorEl) {
+  // Clean up any existing connection
+  cleanupPeer();
+  _peerRoom = room;
+  _peerActorInstance = actorInstance;
+  _peerActorEl = actorEl;
+  // Look up autonomy for this actor from instances
+  const peerEntry = _actorInstances.find((e) => e.instance === actorInstance);
+  _peerActorAutonomy = peerEntry ? peerEntry.autonomy : {};
+
+  // Check if anyone else is already in the room
+  const joinResp = await fetch("/api/signal/join", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ room }),
+  });
+  const joinData = await joinResp.json();
+
+  // Initiator = nobody else in the room yet. Joiner = peers already present.
+  _isInitiator = !joinData.peers || joinData.peers.length === 0;
+
+  // Open SSE — this calls joinRoom() on the server, which broadcasts peer.joined
+  _eventSource = new EventSource(`/api/signal/events?room=${encodeURIComponent(room)}`);
+  _eventSource.onmessage = (e) => {
+    const msg = JSON.parse(e.data);
+    handleSignalMessage(msg);
+  };
+
+  // The initiator waits for peer.joined (handled in handleSignalMessage).
+  // The joiner waits for the initiator's offer (also handled in handleSignalMessage).
+}
+
+function createPeerConnection(createOffer) {
+  _peerConnection = new RTCPeerConnection(RTC_CONFIG);
+
+  // ICE candidates → send to peer via signaling
+  _peerConnection.onicecandidate = (e) => {
+    if (e.candidate) {
+      fetch("/api/signal/send", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ room: _peerRoom, type: "ice-candidate", payload: e.candidate }),
+      }).catch(() => {});
+    }
+  };
+
+  if (createOffer) {
+    // Create DataChannel (offerer creates it)
+    _dataChannel = _peerConnection.createDataChannel("actors");
+    setupDataChannel(_dataChannel);
+
+    _peerConnection.createOffer().then((offer) => {
+      _peerConnection.setLocalDescription(offer);
+      fetch("/api/signal/send", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ room: _peerRoom, type: "offer", payload: offer }),
+      }).catch(() => {});
+    });
+  } else {
+    // Answerer receives DataChannel
+    _peerConnection.ondatachannel = (e) => {
+      _dataChannel = e.channel;
+      setupDataChannel(_dataChannel);
+    };
+  }
+}
+
+function setupDataChannel(dc) {
+  dc.onopen = () => {
+    if (_peerActorInstance && _peerActorEl) {
+      const mySymbol = _isInitiator ? 1 : 2;
+      const r = _peerActorInstance.update(JSON.stringify({
+        type: "peer.connected",
+        mySymbol,
+        opponent: _peerOpponentName || "Opponent",
+      }));
+      _peerActorEl.innerHTML = r.html;
+      processCommands(r.commands, _peerActorInstance, _peerActorEl, _peerActorAutonomy);
+    }
+  };
+
+  dc.onmessage = (e) => {
+    if (_peerActorInstance && _peerActorEl) {
+      let payload;
+      try { payload = JSON.parse(e.data); } catch { payload = e.data; }
+      const r = _peerActorInstance.update(JSON.stringify({ type: "peer.message", payload }));
+      _peerActorEl.innerHTML = r.html;
+      processCommands(r.commands, _peerActorInstance, _peerActorEl, _peerActorAutonomy);
+    }
+  };
+
+  dc.onclose = () => {
+    if (_peerActorInstance && _peerActorEl) {
+      const r = _peerActorInstance.update(JSON.stringify({ type: "peer.disconnected" }));
+      _peerActorEl.innerHTML = r.html;
+    }
+  };
+}
+
+async function handleSignalMessage(msg) {
+  if (msg.type === "peer.joined") {
+    _peerOpponentName = msg.from || "Opponent";
+    if (_isInitiator && !_peerConnection) {
+      // New peer joined our room — create connection (initiator sends offer)
+      createPeerConnection(true);
+    }
+  }
+
+  if (msg.type === "offer" && msg.payload) {
+    if (msg.from) _peerOpponentName = msg.from;
+    if (!_peerConnection) createPeerConnection(false);
+    await _peerConnection.setRemoteDescription(new RTCSessionDescription(msg.payload));
+    const answer = await _peerConnection.createAnswer();
+    await _peerConnection.setLocalDescription(answer);
+    fetch("/api/signal/send", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ room: _peerRoom, type: "answer", payload: answer }),
+    }).catch(() => {});
+  }
+
+  if (msg.type === "answer" && msg.payload && _peerConnection) {
+    await _peerConnection.setRemoteDescription(new RTCSessionDescription(msg.payload));
+  }
+
+  if (msg.type === "ice-candidate" && msg.payload && _peerConnection) {
+    await _peerConnection.addIceCandidate(new RTCIceCandidate(msg.payload)).catch(() => {});
+  }
+
+  if (msg.type === "peer.left") {
+    if (_peerActorInstance && _peerActorEl) {
+      const r = _peerActorInstance.update(JSON.stringify({ type: "peer.disconnected" }));
+      _peerActorEl.innerHTML = r.html;
+    }
+  }
+}
+
+function handlePeerSend(payload) {
+  if (_dataChannel && _dataChannel.readyState === "open") {
+    _dataChannel.send(JSON.stringify(payload));
+  }
+}
+
+function handlePeerDisconnect() {
+  cleanupPeer();
+}
+
+/**
+ * Dispatch a platform event to all actors whose consumes declarations match.
+ * Supports wildcards: "platform.*" matches "platform.visitor".
+ */
+function dispatchPlatformEvent(event) {
+  if (!event || !event.type) return;
+  for (const entry of _actorInstances) {
+    if (!entry.consumes || entry.consumes.length === 0) continue;
+    const matches = entry.consumes.some((c) =>
+      c === event.type || (c.endsWith(".*") && event.type.startsWith(c.slice(0, -1)))
+    );
+    if (!matches) continue;
+    try {
+      const result = entry.instance.update(JSON.stringify(event));
+      entry.element.innerHTML = result.html;
+      processCommands(result.commands, entry.instance, entry.element, entry.autonomy);
+    } catch {}
+  }
+}
+
+// Export cleanup functions for SPA lifecycle (app.js calls these on navigation)
+export { cleanupAudio, cleanupActors, cleanupPeer, dispatchPlatformEvent };

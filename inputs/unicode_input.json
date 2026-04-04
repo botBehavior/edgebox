@@ -1,0 +1,24 @@
+{
+  "_version": "1",
+  "profile": {
+    "username": "intl",
+    "displayName": "مرحبا 👨‍👩‍👧‍👦 Alice",
+    "bio": "שלום\u200Bworld Café résumé naïve"
+  },
+  "posts": [
+    {
+      "title": "Emoji 🎉",
+      "content": "Flags: 🏳️‍🌈 Skin tones: 👋🏽 Combining: é vs é",
+      "createdAt": "2026-04-01"
+    }
+  ],
+  "links": [
+    {
+      "label": "日本語リンク",
+      "url": "https://example.com"
+    }
+  ],
+  "viewer": {
+    "isOwner": false
+  }
+}

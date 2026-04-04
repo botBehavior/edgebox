@@ -1,0 +1,80 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "linkBox Host API v1",
+  "description": "Canonical contract for Box execution. Additive-only — never remove fields from a version.",
+  "definitions": {
+    "input": {
+      "description": "JSON passed into the Box at render time via the alloc/render ABI.",
+      "type": "object",
+      "required": ["_version", "profile", "posts", "links", "viewer"],
+      "properties": {
+        "_version": {
+          "type": "string",
+          "const": "1"
+        },
+        "profile": {
+          "type": "object",
+          "required": ["username", "displayName", "bio"],
+          "properties": {
+            "username": { "type": "string" },
+            "displayName": { "type": "string" },
+            "bio": { "type": "string" },
+            "avatarUrl": { "type": "string" }
+          }
+        },
+        "posts": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["title", "content", "createdAt"],
+            "properties": {
+              "title": { "type": "string" },
+              "content": { "type": "string" },
+              "createdAt": { "type": "string" }
+            }
+          }
+        },
+        "links": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["label", "url"],
+            "properties": {
+              "label": { "type": "string" },
+              "url": { "type": "string" }
+            }
+          }
+        },
+        "viewer": {
+          "type": "object",
+          "required": ["isOwner"],
+          "properties": {
+            "isOwner": { "type": "boolean" }
+          }
+        }
+      }
+    },
+    "output_success": {
+      "description": "Returned by the Box on successful render. Read from Wasm linear memory via the packed pointer/length return value.",
+      "type": "object",
+      "required": ["html"],
+      "properties": {
+        "html": {
+          "type": "string",
+          "description": "Complete HTML document or fragment produced by the Box."
+        }
+      }
+    },
+    "output_error": {
+      "description": "Returned by the Box when render fails (bad input, deserialization error, etc.).",
+      "type": "object",
+      "required": ["error"],
+      "properties": {
+        "error": {
+          "type": "string",
+          "description": "Human-readable error message."
+        }
+      }
+    }
+  }
+}
