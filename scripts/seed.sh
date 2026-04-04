@@ -51,4 +51,27 @@ if [ ! -f "$DATA_DIR/marketplace/_catalog.json" ]; then
   echo "  Created empty marketplace catalog"
 fi
 
+# Create dist user account (system actor seeder)
+DIST_PASS="${DIST_PASSWORD:-dist}"
+DIST_HASH=$(printf '%s' "$DIST_PASS" | sha256sum | cut -d' ' -f1)
+
+if [ ! -f "$DATA_DIR/users/dist.json" ]; then
+  cat > "$DATA_DIR/users/dist.json" <<DISTUSER
+{"username":"dist","passwordHash":"$DIST_HASH","createdAt":"$(date -u +%Y-%m-%dT%H:%M:%S.000Z)"}
+DISTUSER
+  echo "  Created dist user (password: $DIST_PASS)"
+fi
+
+if [ ! -f "$DATA_DIR/profiles/dist.json" ]; then
+  cat > "$DATA_DIR/profiles/dist.json" <<DISTPROFILE
+{"username":"dist","displayName":"dist","bio":"System actor distribution","avatarUrl":"","posts":[],"links":[]}
+DISTPROFILE
+  echo "  Created dist profile"
+fi
+
+if [ ! -f "$DATA_DIR/subscriptions/dist.json" ]; then
+  echo '["dist"]' > "$DATA_DIR/subscriptions/dist.json"
+  echo "  Created dist subscriptions"
+fi
+
 echo "Seed complete."

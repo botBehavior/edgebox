@@ -130,7 +130,7 @@ async function handleAuthLogin(req, res) {
   }
 
   const sessionId = createSession(username);
-  setSessionCookie(res, sessionId);
+  setSessionCookie(res, sessionId, req);
   res.writeHead(302, { Location: `/@${username}` });
   res.end();
 }
@@ -178,7 +178,7 @@ async function handleAuthRegister(req, res) {
   await saveSubscriptions(username, [username]);
 
   const sessionId = createSession(username);
-  setSessionCookie(res, sessionId);
+  setSessionCookie(res, sessionId, req);
   res.writeHead(302, { Location: `/@${username}/edit` });
   res.end();
 }
@@ -1163,7 +1163,7 @@ const server = createServer(async (req, res) => {
       const user = await getUser(username);
       if (!user || user.passwordHash !== hashPassword(password)) { setHeaders(res, 401, "application/json"); res.end(JSON.stringify({ ok: false, error: "Invalid credentials" })); return; }
       const sessionId = createSession(username);
-      setSessionCookie(res, sessionId);
+      setSessionCookie(res, sessionId, req);
       setHeaders(res, 200, "application/json");
       res.end(JSON.stringify({ ok: true, username }));
       return;
@@ -1182,7 +1182,7 @@ const server = createServer(async (req, res) => {
       await saveProfile(username, { username, displayName: username, bio: "", avatarUrl: "", posts: [], links: [] });
       await saveSubscriptions(username, [username]);
       const sessionId = createSession(username);
-      setSessionCookie(res, sessionId);
+      setSessionCookie(res, sessionId, req);
       setHeaders(res, 200, "application/json");
       res.end(JSON.stringify({ ok: true, username }));
       return;

@@ -30,8 +30,9 @@ export function getSession(req) {
   return sessions.get(id) || null;
 }
 
-export function setSessionCookie(res, sessionId) {
-  const secure = process.env.NODE_ENV === "production" ? "; Secure" : "";
+export function setSessionCookie(res, sessionId, req) {
+  const proto = req && req.headers["x-forwarded-proto"];
+  const secure = proto === "https" ? "; Secure" : "";
   res.setHeader("Set-Cookie", `session=${sessionId}; HttpOnly; Path=/; SameSite=Lax${secure}`);
 }
 
