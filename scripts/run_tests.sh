@@ -2309,7 +2309,7 @@ echo "Test 169: AI Chat build"
 bash "$ROOT_DIR/scripts/build_box.sh" "$ROOT_DIR/boxes/actors/ai-chat" "$ROOT_DIR/data/boxes/dist/actors/ai-chat.wasm" > /dev/null 2>&1
 run_test "AI Chat actor builds successfully" $?
 
-# --- Test 170: AI Chat renders consent screen then chat (owner) ---
+# --- Test 170: AI Chat renders waiting then chat (owner) ---
 echo "Test 170: AI Chat owner render"
 cd "$ROOT_DIR"
 node --input-type=module -e "
@@ -2317,15 +2317,11 @@ node --input-type=module -e "
   import { createActor } from './runner/actor_runtime.js';
   const bytes = await readFile('data/boxes/dist/actors/ai-chat.wasm');
   const actor = await createActor(bytes, JSON.stringify({ username: 'alice', pageOwner: 'alice' }));
-  // Initially shows consent screen
+  // Initially shows 'Enable AI' (no consent — agent-core handles that)
   const r0 = actor.render();
-  if (!r0.html.includes('Load Model')) process.exit(1);
+  if (!r0.html.includes('Enable AI')) process.exit(1);
   if (!r0.html.includes('AI Chat')) process.exit(1);
-  if (!r0.html.includes('~3 GB')) process.exit(1);
-  // After consent, emits inference.load and shows loading screen
-  const r1 = actor.update(JSON.stringify({ type: 'click', target: 'consent' }));
-  if (!r1.commands.some(c => c.type === 'inference.load')) process.exit(1);
-  // After model ready, shows chat with input
+  // After model ready (signaled by agent-core), shows chat with input
   actor.update(JSON.stringify({ type: 'inference.status', status: 'ready' }));
   const r2 = actor.render();
   if (!r2.html.includes('data-actor-input')) process.exit(1);
@@ -2474,6 +2470,174 @@ node --input-type=module -e "
   if (!pub_cmd.matter.content.includes('Hello!')) process.exit(1);
 " 2>/dev/null
 run_test "AI Chat save publishes conversation as matter" $?
+
+# =============================================================================
+# Phase 12: Agent-Core (Router + Model Lifecycle)
+# =============================================================================
+
+echo ""
+echo "--- Phase 12: Agent-Core ---"
+
+# --- Test 177: Agent-core builds ---
+echo "Test 177: Agent-core build"
+bash "$ROOT_DIR/scripts/build_box.sh" "$ROOT_DIR/boxes/actors/agent-core" "$ROOT_DIR/data/boxes/dist/actors/agent-core.wasm" > /dev/null 2>&1
+run_test "Agent-core actor builds successfully" $?
+
+# --- Test 178: Renders consent screen (owner, model not loaded) ---
+echo "Test 178: Agent-core consent"
+cd "$ROOT_DIR"
+node --input-type=module -e "
+  import { readFile } from 'node:fs/promises';
+  import { createActor } from './runner/actor_runtime.js';
+  const bytes = await readFile('data/boxes/dist/actors/agent-core.wasm');
+  const actor = await createActor(bytes, JSON.stringify({ username: 'alice', pageOwner: 'alice' }));
+  const r = actor.render();
+  if (!r.html.includes('Agent')) process.exit(1);
+  if (!r.html.includes('Load Model') && !r.html.includes('Enable AI')) process.exit(1);
+" 2>/dev/null
+run_test "Agent-core renders consent screen for owner" $?
+
+# --- Test 179: Emits inference.load on consent ---
+echo "Test 179: Agent-core loads model"
+cd "$ROOT_DIR"
+node --input-type=module -e "
+  import { readFile } from 'node:fs/promises';
+  import { createActor } from './runner/actor_runtime.js';
+  const bytes = await readFile('data/boxes/dist/actors/agent-core.wasm');
+  const actor = await createActor(bytes, JSON.stringify({ username: 'alice', pageOwner: 'alice' }));
+  const r = actor.update(JSON.stringify({ type: 'click', target: 'consent' }));
+  if (!r.commands.some(c => c.type === 'inference.load')) process.exit(1);
+" 2>/dev/null
+run_test "Agent-core emits inference.load on consent" $?
+
+# --- Test 180: Tracks loading stages ---
+echo "Test 180: Agent-core loading stages"
+cd "$ROOT_DIR"
+node --input-type=module -e "
+  import { readFile } from 'node:fs/promises';
+  import { createActor } from './runner/actor_runtime.js';
+  const bytes = await readFile('data/boxes/dist/actors/agent-core.wasm');
+  const actor = await createActor(bytes, JSON.stringify({ username: 'alice', pageOwner: 'alice' }));
+  actor.update(JSON.stringify({ type: 'click', target: 'consent' }));
+  actor.update(JSON.stringify({ type: 'inference.status', status: 'loading', progress: { stage: 'model', status: 'Downloading...' } }));
+  const r = actor.render();
+  if (!r.html.includes('Download model')) process.exit(1);
+" 2>/dev/null
+run_test "Agent-core tracks model loading stages" $?
+
+# --- Test 181: Shows ready after model loaded ---
+echo "Test 181: Agent-core ready state"
+cd "$ROOT_DIR"
+node --input-type=module -e "
+  import { readFile } from 'node:fs/promises';
+  import { createActor } from './runner/actor_runtime.js';
+  const bytes = await readFile('data/boxes/dist/actors/agent-core.wasm');
+  const actor = await createActor(bytes, JSON.stringify({ username: 'alice', pageOwner: 'alice' }));
+  actor.update(JSON.stringify({ type: 'click', target: 'consent' }));
+  actor.update(JSON.stringify({ type: 'inference.status', status: 'ready' }));
+  const r = actor.render();
+  if (!r.html.includes('ready')) process.exit(1);
+  if (!r.html.includes('Waiting for events')) process.exit(1);
+" 2>/dev/null
+run_test "Agent-core shows ready state with dashboard" $?
+
+# --- Test 182: Routes platform.catalog via subscription ---
+echo "Test 182: Agent-core event routing"
+cd "$ROOT_DIR"
+node --input-type=module -e "
+  import { readFile } from 'node:fs/promises';
+  import { createActor } from './runner/actor_runtime.js';
+  const bytes = await readFile('data/boxes/dist/actors/agent-core.wasm');
+  const actor = await createActor(bytes, JSON.stringify({ username: 'alice', pageOwner: 'alice' }));
+  actor.update(JSON.stringify({ type: 'click', target: 'consent' }));
+  actor.update(JSON.stringify({ type: 'inference.status', status: 'ready' }));
+  // Send a catalog event — should route to agent-context via actor.invoke
+  const r = actor.update(JSON.stringify({ type: 'platform.catalog', catalog: [{ id: 'test' }] }));
+  const invoke = r.commands.find(c => c.type === 'actor.invoke' && c.targetActor === 'agent-context');
+  if (!invoke) process.exit(1);
+" 2>/dev/null
+run_test "Agent-core routes platform.catalog to agent-context via actor.invoke" $?
+
+# --- Test 183: Subscription toggle ---
+echo "Test 183: Agent-core subscription toggle"
+cd "$ROOT_DIR"
+node --input-type=module -e "
+  import { readFile } from 'node:fs/promises';
+  import { createActor } from './runner/actor_runtime.js';
+  const bytes = await readFile('data/boxes/dist/actors/agent-core.wasm');
+  const actor = await createActor(bytes, JSON.stringify({ username: 'alice', pageOwner: 'alice' }));
+  actor.update(JSON.stringify({ type: 'click', target: 'consent' }));
+  actor.update(JSON.stringify({ type: 'inference.status', status: 'ready' }));
+  // Disable the first subscription (platform.catalog → agent-context)
+  actor.update(JSON.stringify({ type: 'click', target: 'toggle-sub-0' }));
+  // Now catalog event should NOT route
+  const r = actor.update(JSON.stringify({ type: 'platform.catalog', catalog: [] }));
+  const invoke = r.commands.find(c => c.type === 'actor.invoke' && c.targetActor === 'agent-context');
+  if (invoke) process.exit(1);  // Should NOT have been routed
+" 2>/dev/null
+run_test "Agent-core subscription toggle disables routing" $?
+
+# --- Test 184: Config panel toggle ---
+echo "Test 184: Agent-core config panel"
+cd "$ROOT_DIR"
+node --input-type=module -e "
+  import { readFile } from 'node:fs/promises';
+  import { createActor } from './runner/actor_runtime.js';
+  const bytes = await readFile('data/boxes/dist/actors/agent-core.wasm');
+  const actor = await createActor(bytes, JSON.stringify({ username: 'alice', pageOwner: 'alice' }));
+  actor.update(JSON.stringify({ type: 'click', target: 'consent' }));
+  actor.update(JSON.stringify({ type: 'inference.status', status: 'ready' }));
+  // Open config
+  actor.update(JSON.stringify({ type: 'click', target: 'toggle-config' }));
+  const r = actor.render();
+  if (!r.html.includes('Event Subscriptions')) process.exit(1);
+  if (!r.html.includes('platform.catalog')) process.exit(1);
+  if (!r.html.includes('agent-context')) process.exit(1);
+" 2>/dev/null
+run_test "Agent-core config panel shows subscriptions" $?
+
+# --- Test 185: Visitor view invisible ---
+echo "Test 185: Agent-core visitor view"
+cd "$ROOT_DIR"
+node --input-type=module -e "
+  import { readFile } from 'node:fs/promises';
+  import { createActor } from './runner/actor_runtime.js';
+  const bytes = await readFile('data/boxes/dist/actors/agent-core.wasm');
+  const actor = await createActor(bytes, JSON.stringify({ username: 'bob', pageOwner: 'alice' }));
+  const r = actor.render();
+  if (r.html.includes('data-actor-input')) process.exit(1);
+  if (r.html.length > 30) process.exit(1);
+" 2>/dev/null
+run_test "Agent-core visitor view is invisible" $?
+
+# --- Test 186: ai-chat shows 'Enable AI' when model not ready ---
+echo "Test 186: ai-chat model awareness"
+cd "$ROOT_DIR"
+node --input-type=module -e "
+  import { readFile } from 'node:fs/promises';
+  import { createActor } from './runner/actor_runtime.js';
+  const bytes = await readFile('data/boxes/dist/actors/ai-chat.wasm');
+  const actor = await createActor(bytes, JSON.stringify({ username: 'alice', pageOwner: 'alice' }));
+  const r = actor.render();
+  if (!r.html.includes('Enable AI')) process.exit(1);
+  if (r.html.includes('data-actor-input')) process.exit(1);
+" 2>/dev/null
+run_test "ai-chat shows 'Enable AI in Agent panel' when model not loaded" $?
+
+# --- Test 187: ai-chat shows input when model ready ---
+echo "Test 187: ai-chat after model ready"
+cd "$ROOT_DIR"
+node --input-type=module -e "
+  import { readFile } from 'node:fs/promises';
+  import { createActor } from './runner/actor_runtime.js';
+  const bytes = await readFile('data/boxes/dist/actors/ai-chat.wasm');
+  const actor = await createActor(bytes, JSON.stringify({ username: 'alice', pageOwner: 'alice' }));
+  actor.update(JSON.stringify({ type: 'inference.status', status: 'ready' }));
+  const r = actor.render();
+  if (!r.html.includes('data-actor-input')) process.exit(1);
+  if (r.html.includes('Enable AI')) process.exit(1);
+" 2>/dev/null
+run_test "ai-chat shows chat input after model ready (no consent of its own)" $?
 
 # Cleanup signal auth required check
 echo "Test 97b: Signal auth"

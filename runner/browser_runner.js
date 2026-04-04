@@ -176,6 +176,8 @@ function cleanupActors() {
     if (entry.cleanup) entry.cleanup();
   }
   _actorInstances = [];
+  // Clear orphaned inference requests (actors are gone, can't route results)
+  _inferenceRequests.clear();
 }
 
 async function initActors(container) {
@@ -399,6 +401,11 @@ function executeCommand(cmd, actorInstance, actorEl) {
       case "agent.directive.send":
         if (cmd.directive) {
           dispatchPlatformEvent({ type: "agent.directive", ...cmd.directive });
+        }
+        break;
+      case "agent.context.update":
+        if (cmd.context !== undefined) {
+          dispatchPlatformEvent({ type: "agent.context.update", context: cmd.context });
         }
         break;
       case "actor.invoke":
