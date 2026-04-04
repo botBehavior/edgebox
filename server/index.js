@@ -646,12 +646,26 @@ async function handleMarketplace(req, res, session) {
     return;
   }
 
-  // Prefer live presence catalog; fall back to static catalog for tests
+  // Merge static catalog with live presence data.
+  // Static catalog provides the base set of always-available actors.
+  // Presence overlays seeder counts and any additional actors from online users.
   const presenceItems = getOnlineCatalog();
   const staticCatalog = await getCatalog();
-  const catalog = presenceItems.length > 0
-    ? { items: presenceItems }
-    : staticCatalog;
+  const mergedMap = new Map();
+  for (const item of staticCatalog.items) {
+    mergedMap.set(`${item.author}_${item.id}`, { ...item, seeders: 0, seederList: [] });
+  }
+  for (const item of presenceItems) {
+    const key = `${item.author}_${item.id}`;
+    if (mergedMap.has(key)) {
+      // Presence has richer runtime data — overlay it but keep static fields as fallback
+      const existing = mergedMap.get(key);
+      mergedMap.set(key, { ...existing, ...item });
+    } else {
+      mergedMap.set(key, item);
+    }
+  }
+  const catalog = { items: Array.from(mergedMap.values()) };
   const userActors = session ? await getUserActorIds(session.username) : [];
 
   // Merge owner's private actors into catalog so they can still manage them
