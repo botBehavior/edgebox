@@ -1783,6 +1783,7 @@ const server = createServer(async (req, res) => {
     setHeaders(res, 404, "text/plain; charset=utf-8");
     res.end("Not found");
   } catch (e) {
+    console.error(`[500] ${req.method} ${req.url}:`, e);
     setHeaders(res, 500, "text/plain; charset=utf-8");
     res.end("Internal server error");
   }
@@ -1795,4 +1796,5 @@ server.listen(PORT, () => {
 process.on("SIGTERM", () => {
   console.log("SIGTERM received, shutting down...");
   server.close(() => process.exit(0));
+  setTimeout(() => process.exit(0), 5000);
 });
