@@ -54,6 +54,7 @@ Routes:
 - `GET /api/presence` — SSE presence endpoint (announces installed actors)
 - `GET /api/presence/catalog` — live catalog from online users
 - `POST /api/presence/request` — relay P2P seed request to target user
+- `POST /@username/agent/invoke` — external agent skill invocation (authenticated)
 - `GET /runner/app.js` — SPA app shell (persistent across navigation)
 
 ## Adding a New User Profile
@@ -125,7 +126,7 @@ Actors are self-contained Wasm modules with init/update/render lifecycle. They c
 # Build an Actor
 bash scripts/build_box.sh boxes/actors/tictactoe data/boxes/alice/actors/tictactoe.wasm
 
-# Available Actors: tictactoe, audio-player, compose, echo, prompt, ai-chat, chat
+# Available Actors: tictactoe, audio-player, compose, echo, prompt, ai-chat, chat, agent-core, agent-context, agent-reason
 # Actors live in Box Bundles: data/boxes/{user}/actors/{id}.wasm
 ```
 
@@ -160,6 +161,9 @@ linkBox uses a minimal SPA shell (`runner/app.js`) for persistent platform servi
 - Every page includes `<script type="module" src="/runner/app.js">` in `<head>`
 - Authenticated pages embed `<script id="linkbox-user">` with actor manifest data
 - On navigation: cleanup actors/audio/peer → fetch → swap → re-activate scripts
+- Loading bar (`#lb-progress`) animates during navigation fetch
+- Actor mounts show skeleton shimmer while wasm loads
+- Shared CSS variables (`--lb-*`) injected via `buildPage()` for platform-wide styling
 
 ## Presence System
 
@@ -195,7 +199,7 @@ Manifest actor entries have a `visibility` field:
 
 ### dist User
 
-The `dist` user (password: "dist") seeds the platform's built-in actors (tictactoe, audio-player, compose). Log in as dist in a browser tab to make these actors available in Explore. Other users install from dist, then become seeders themselves.
+The `dist` user (password: "dist") seeds the platform's built-in actors (tictactoe, audio-player, compose, echo, prompt, ai-chat, agent-core, agent-context, agent-reason). Log in as dist in a browser tab to make these actors available in Explore. Other users install from dist, then become seeders themselves.
 
 ### P2P Transfer Protocol
 
@@ -270,8 +274,8 @@ Top-level `agent` field in manifest — abstract execution context, not a person
 | `matter.*` | actor → platform | `matter.publish` |
 | `peer.*` | bidirectional | `peer.connect`, `peer.send` / `peer.message`, `peer.connected` |
 | `inference.*` | bidirectional | `inference.complete`, `inference.load` / `inference.token`, `inference.result`, `inference.status`, `inference.error` |
-| `agent.*` | bidirectional | `agent.state.sync`, `agent.directive.send` / `agent.directive` |
-| `actor.*` | actor → platform | `actor.invoke` (agent targets a specific actor by ID) |
+| `agent.*` | bidirectional | `agent.state.sync`, `agent.directive.send`, `agent.context.update` / `agent.directive`, `agent.heartbeat`, `agent.tool.result` |
+| `actor.*` | actor → platform | `actor.invoke` (targets actor by ID, supports `toolCallId` for result routing) |
 | `manifest.*` | bidirectional | `manifest.fetch` / `manifest.result`, `manifest.error` |
 | `platform.*` | platform → actor | `platform.visitor`, `platform.catalog`, `platform.tick`, `platform.matter` |
 | `layout.*` | actor → platform | `layout.edit` (future) |
@@ -319,7 +323,86 @@ When WebGPU is unavailable, the worker echoes the prompt back word-by-word with 
 ### Inference-Aware Actors
 
 - **prompt** (`boxes/actors/prompt/`) — Minimal PoC: single text input, emits `inference.complete`, renders streamed output
-- **ai-chat** (`boxes/actors/ai-chat/`) — Full chat interface: multi-turn conversation with history as context, consent + loading UX, token streaming, save conversation as Matter, dual render (owner: chat UI, visitor: badge), accepts `agent.directive` events
+- **ai-chat** (`boxes/actors/ai-chat/`) — Full chat interface: multi-turn conversation, token streaming with blinking cursor, simple markdown in responses (**bold**, `code`), save conversation as Matter, dual render, accepts `agent.directive` from agent-reason
+- **agent-reason** (`boxes/actors/agent-reason/`) — ReAct reasoning engine, emits `inference.complete` for autonomous reasoning loops
+
+## Agent Framework — Skills, Reasoning, and Tool Protocol
+
+The agent framework enables autonomous AI behavior on any user's page. Actors are tools/skills the agent can invoke; the agent reasons via a ReAct loop and acts through the existing command bus.
+
+### Architecture
+
+```
+agent-core (heartbeat controller)
+├── Owns model lifecycle (consent, loading, status)
+├── Classifies events: high-signal → trigger reasoning, low-signal → accumulate
+├── Emits agent.heartbeat to agent-reason (with cooldown)
+└── Configurable event routing subscriptions
+
+agent-reason (ReAct reasoning engine)
+├── Receives heartbeats, composes prompt with actor directory + task + observations
+├── Runs inference → parses Thought/Action output
+├── 5 actions: CALL (tool invoke), INSPECT, SAY, NOTE, WAIT
+├── Multi-step chaining (up to 5 cycles per heartbeat)
+├── Owner: simplified/detail toggle. Visitor: activity feed
+└── Scratch memory + persistent task state
+
+agent-context (data aggregation)
+├── Captures platform events + user-pasted context
+├── Emits agent.context.update to ai-chat
+└── Simplified/detail toggle
+
+ai-chat (conversational surface)
+├── Human chat interface + receives SAY from agent-reason
+├── Multi-turn with streaming, markdown rendering
+└── Model awareness (shows "Enable AI" when model not loaded)
+```
+
+### Skill Schema
+
+Actors declare `skills` in their manifest entry. Skills describe invokable capabilities:
+
+```json
+{
+  "skills": [
+    {
+      "name": "make_move",
+      "description": "Place a mark on a board cell",
+      "params": { "cell": "0-8, left-to-right top-to-bottom" },
+      "event": { "type": "click", "target": "cell-{cell}" },
+      "returns": "Board updated, winner checked"
+    }
+  ],
+  "state_summary": "board: 9 cells, turn, winner, mode"
+}
+```
+
+The `event` field is a template with `{param}` placeholders — the platform substitutes, not the LLM. The model only outputs: `CALL tictactoe.make_move cell=4`.
+
+### Tool Protocol
+
+`actor.invoke` supports `toolCallId` for result routing. When present, the platform captures the target actor's render output, extracts text via `extractTextSummary()`, and dispatches `agent.tool.result` back to the invoking actor.
+
+`agent.inspect` — actors handle this event to provide structured state summaries.
+
+### Heartbeat System
+
+agent-core classifies incoming events as high-signal (visitor, directive — trigger reasoning) or low-signal (catalog, matter — accumulate). Minimum cooldown between heartbeats tracked via platform.tick counter. `agent.tool.result` always forwarded for chain continuation.
+
+### External Agent API
+
+`POST /@username/agent/invoke` — authenticated endpoint for external agents to invoke skills:
+
+```json
+{ "actorId": "tictactoe", "skill": "make_move", "params": { "cell": "4" } }
+→ { "ok": true, "result": "Board updated: X at center" }
+```
+
+Discovery via `GET /@username/manifest` (public, includes skills and state_summary).
+
+### DSLBox Actor Search
+
+The editor (`/@username/edit`) includes a fuzzy search overlay for adding actors. Click "Actor ⚙" in the add picker → type to filter installed actors by name, description, or tags → select to place on grid.
 
 ### Key Implementation Notes
 
@@ -332,7 +415,7 @@ When WebGPU is unavailable, the worker echoes the prompt back word-by-word with 
 ## Test Suite
 
 ```bash
-bash scripts/run_tests.sh       # 176 tests (Phases 1 through 11)
+bash scripts/run_tests.sh       # 227 tests (Phases 1 through 12F)
 ```
 
 Phase 1 (1-6): build, happy path, content, XSS, malformed input, binary.
@@ -354,6 +437,12 @@ Agent-Native Platform (143-154): profile/feed/subscriptions/layout/auth JSON API
 Inference Plumbing (155-162): worker/bridge valid JS, server serves inference files, bridge exports, command handlers, protocol shapes.
 Prompt Actor (163-168): build, idle render, inference.complete emission, token streaming, visitor view, manifest requires.
 AI Chat Actor (169-176): build, consent+loading+chat flow, inference.complete with messages, token streaming, context history, visitor view, agent.directive, save conversation.
+Agent-Core Router (177-187): agent-core builds, consent/loading/ready/routing/config/visitor tests, ai-chat model awareness.
+Skill Schema + Tool Protocol (188-195): manifest skills, endpoint passthrough, extractTextSummary, agent.inspect, toolCallId routing.
+Agent Reasoning Actor (196-205): agent-reason builds/exports, owner/visitor render, directory from config, Thought/Action parsing, CALL/INSPECT/SAY/NOTE/WAIT actions.
+Heartbeat + Task + Scratch (206-215): signal classification, cooldown, observation accumulation, tool result forwarding, task from directive, scratch memory, parse fallback.
+External Agent API (216-222): invoke auth, unknown user/actor/skill, successful invocation with params, validation.
+Integration (223-227): alice manifest wiring, full pipeline test, dist manifest completeness, backward compat, DSLBox actor search.
 
 ## Architecture
 

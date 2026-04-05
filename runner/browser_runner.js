@@ -182,6 +182,8 @@ function cleanupActors() {
 
 async function initActors(container) {
   const mounts = container.querySelectorAll("[data-actor]");
+  const deferredCommands = []; // Commands deferred until all actors loaded
+
   for (const el of mounts) {
     const actorId = el.getAttribute("data-actor");
     const rawConfig = el.getAttribute("data-actor-config") || "{}";
@@ -207,9 +209,31 @@ async function initActors(container) {
       if (navUser && navUser.textContent.startsWith("@")) {
         config.username = navUser.textContent.slice(1);
       }
+
+      // Include skills metadata from manifest for agent-reason directory
+      const userEl = document.getElementById("linkbox-user");
+      let actorConsumes = [];
+      let actorAutonomy = {};
+      if (userEl) {
+        try {
+          const userData = JSON.parse(userEl.textContent);
+          const actorMeta = (userData.actors || []).find((a) => a.id === actorId);
+          if (actorMeta) {
+            actorConsumes = actorMeta.consumes || [];
+            actorAutonomy = actorMeta.autonomy || {};
+          }
+          // Pass full actors list to agent-reason for directory building
+          if (actorId === "agent-reason") {
+            config.actors = userData.actors || [];
+          }
+        } catch {}
+      }
       const configJson = JSON.stringify(config);
 
       const { createActor } = await import("/runner/actor_runtime.js");
+
+      // Show skeleton placeholder while loading
+      el.innerHTML = '<div class="lb-skeleton" style="height:60px;margin:4px"></div>';
 
       // Fetch Actor wasm from bundle (cache-bust with timestamp)
       const wasmUrl = `/box-assets/${user}/actors/${actorId}.wasm?v=${Date.now()}`;
@@ -220,26 +244,21 @@ async function initActors(container) {
       }
       const wasmBytes = await resp.arrayBuffer();
 
-      // Read capability metadata from manifest (embedded in page)
-      let actorConsumes = [];
-      let actorAutonomy = {};
-      const userEl = document.getElementById("linkbox-user");
-      if (userEl) {
-        try {
-          const userData = JSON.parse(userEl.textContent);
-          const actorMeta = (userData.actors || []).find((a) => a.id === actorId);
-          if (actorMeta) {
-            actorConsumes = actorMeta.consumes || [];
-            actorAutonomy = actorMeta.autonomy || {};
-          }
-        } catch {}
-      }
-
       // Create Actor instance
       const instance = await createActor(wasmBytes, configJson);
       const result = instance.render();
       el.innerHTML = result.html;
-      processCommands(result.commands, instance, el, actorAutonomy);
+
+      // Defer actor.invoke commands until all actors are loaded (avoids mount-order race)
+      const immediateCommands = [];
+      for (const cmd of result.commands) {
+        if (cmd.type === "actor.invoke") {
+          deferredCommands.push({ cmd, instance, el, autonomy: actorAutonomy });
+        } else {
+          immediateCommands.push(cmd);
+        }
+      }
+      processCommands(immediateCommands, instance, el, actorAutonomy);
 
       // Wire events: clicks on elements with data-actor-event
       const clickHandler = (e) => {
@@ -283,6 +302,11 @@ async function initActors(container) {
     } catch (e) {
       el.innerHTML = `<div style="color:#dc2626;font-size:0.85rem">Actor error: ${e.message}</div>`;
     }
+  }
+
+  // Process deferred actor.invoke commands now that all actors are loaded
+  for (const { cmd, instance, el, autonomy } of deferredCommands) {
+    processCommands([cmd], instance, el, autonomy);
   }
 }
 
@@ -416,7 +440,38 @@ function executeCommand(cmd, actorInstance, actorEl) {
               const r = target.instance.update(JSON.stringify(cmd.event));
               target.element.innerHTML = r.html;
               processCommands(r.commands, target.instance, target.element, target.autonomy);
-            } catch {}
+              if (cmd.toolCallId) {
+                const summary = extractTextSummary(r.html, 200);
+                dispatchPlatformEvent({
+                  type: "agent.tool.result",
+                  toolCallId: cmd.toolCallId,
+                  actorId: cmd.targetActor,
+                  result: summary,
+                  ok: true,
+                });
+              }
+            } catch (e) {
+              if (cmd.toolCallId) {
+                dispatchPlatformEvent({
+                  type: "agent.tool.result",
+                  toolCallId: cmd.toolCallId,
+                  actorId: cmd.targetActor,
+                  result: e.message || "Actor error",
+                  ok: false,
+                });
+              }
+            }
+          } else {
+            console.warn(`[linkbox] actor.invoke target "${cmd.targetActor}" not found`);
+            if (cmd.toolCallId) {
+              dispatchPlatformEvent({
+                type: "agent.tool.result",
+                toolCallId: cmd.toolCallId,
+                actorId: cmd.targetActor,
+                result: "Actor not found",
+                ok: false,
+              });
+            }
           }
         }
         break;
@@ -701,19 +756,35 @@ function handlePeerDisconnect() {
  * Dispatch a platform event to all actors whose consumes declarations match.
  * Supports wildcards: "platform.*" matches "platform.visitor".
  */
+/**
+ * Strip HTML tags and collapse whitespace to produce a plain-text summary.
+ */
+function extractTextSummary(html, maxLen) {
+  const text = html.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim();
+  if (text.length <= maxLen) return text;
+  return text.slice(0, maxLen - 3) + "...";
+}
+
 function dispatchPlatformEvent(event) {
   if (!event || !event.type) return;
+  let delivered = 0;
   for (const entry of _actorInstances) {
     if (!entry.consumes || entry.consumes.length === 0) continue;
     const matches = entry.consumes.some((c) =>
       c === event.type || (c.endsWith(".*") && event.type.startsWith(c.slice(0, -1)))
     );
     if (!matches) continue;
+    delivered++;
     try {
       const result = entry.instance.update(JSON.stringify(event));
       entry.element.innerHTML = result.html;
       processCommands(result.commands, entry.instance, entry.element, entry.autonomy);
-    } catch {}
+    } catch (e) {
+      console.warn(`[linkbox] Actor ${entry.actorId} failed on ${event.type}:`, e.message);
+    }
+  }
+  if (delivered === 0 && event.type.startsWith("agent.")) {
+    console.warn(`[linkbox] Event ${event.type} had no consumers`);
   }
 }
 

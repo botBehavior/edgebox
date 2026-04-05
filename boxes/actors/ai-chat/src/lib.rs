@@ -341,6 +341,50 @@ fn actor_render(state: &State) -> ActorOutput {
     ActorOutput { html, commands }
 }
 
+/// Minimal markdown: **bold**, `inline code`, ```code blocks```.
+/// Input is raw text (not escaped). Output is HTML-safe.
+fn simple_markdown(text: &str) -> String {
+    let escaped = escape_html(text);
+    let mut result = escaped;
+    // Code blocks: ```...``` → <code style="...">...</code>
+    while let Some(start) = result.find("```") {
+        if let Some(end) = result[start + 3..].find("```") {
+            let code = &result[start + 3..start + 3 + end];
+            let replacement = format!(
+                "<code style=\"background:#e5e7eb;padding:0.15rem 0.3rem;border-radius:3px;font-size:0.85em\">{}</code>",
+                code
+            );
+            result = format!("{}{}{}", &result[..start], replacement, &result[start + 3 + end + 3..]);
+        } else {
+            break;
+        }
+    }
+    // Inline code: `...` → <code>
+    while let Some(start) = result.find('`') {
+        if let Some(end) = result[start + 1..].find('`') {
+            let code = &result[start + 1..start + 1 + end];
+            let replacement = format!(
+                "<code style=\"background:#e5e7eb;padding:0.1rem 0.25rem;border-radius:3px;font-size:0.85em\">{}</code>",
+                code
+            );
+            result = format!("{}{}{}", &result[..start], replacement, &result[start + 1 + end + 1..]);
+        } else {
+            break;
+        }
+    }
+    // Bold: **...** → <strong>
+    while let Some(start) = result.find("**") {
+        if let Some(end) = result[start + 2..].find("**") {
+            let bold = &result[start + 2..start + 2 + end];
+            let replacement = format!("<strong>{}</strong>", bold);
+            result = format!("{}{}{}", &result[..start], replacement, &result[start + 2 + end + 2..]);
+        } else {
+            break;
+        }
+    }
+    result
+}
+
 fn render_chat_messages(html: &mut String, state: &State) {
     if state.messages.is_empty() && !state.generating {
         html.push_str("<div style=\"flex:1;display:flex;align-items:center;justify-content:center;flex-direction:column;gap:0.75rem;color:#6b7280\">");
@@ -362,12 +406,19 @@ fn render_chat_messages(html: &mut String, state: &State) {
         let radius = if is_user { "12px 12px 2px 12px" } else { "12px 12px 12px 2px" };
         let label = if is_user { "you" } else { "ai" };
 
+        // User messages: plain escaped text. Assistant: simple markdown.
+        let rendered = if is_user {
+            escape_html(&msg.text)
+        } else {
+            simple_markdown(&msg.text)
+        };
+
         html.push_str(&format!(
             "<div style=\"display:flex;flex-direction:column;align-items:{}\">\
                 <div style=\"max-width:80%;padding:0.5rem 0.75rem;border-radius:{};background:{};color:{};font-size:0.9rem;word-break:break-word;white-space:pre-wrap\">{}</div>\
                 <div style=\"font-size:0.65rem;color:#9ca3af;margin-top:2px\">{}</div>\
             </div>",
-            align, radius, bg, color, escape_html(&msg.text), label,
+            align, radius, bg, color, rendered, label,
         ));
     }
 
@@ -376,10 +427,11 @@ fn render_chat_messages(html: &mut String, state: &State) {
         html.push_str("<div style=\"display:flex;flex-direction:column;align-items:flex-start\">");
         html.push_str("<div style=\"max-width:80%;padding:0.5rem 0.75rem;border-radius:12px 12px 12px 2px;background:#f3f4f6;color:#1f2937;font-size:0.9rem;word-break:break-word;white-space:pre-wrap\">");
         if state.streaming_text.is_empty() {
-            html.push_str("<span style=\"color:#9ca3af\">Thinking...</span>");
+            html.push_str("<span style=\"color:#9ca3af\">Thinking</span>");
+            html.push_str("<span style=\"display:inline-block;width:2px;height:1em;background:var(--lb-thinking,#8b5cf6);vertical-align:text-bottom;margin-left:4px;animation:lb-blink 1s steps(2) infinite\"></span>");
         } else {
             html.push_str(&escape_html(&state.streaming_text));
-            html.push_str("<span style=\"color:#8b5cf6\"> &#x2588;</span>");
+            html.push_str("<span style=\"display:inline-block;width:2px;height:1em;background:var(--lb-thinking,#8b5cf6);vertical-align:text-bottom;margin-left:2px;animation:lb-blink 1s steps(2) infinite\"></span>");
         }
         html.push_str("</div>");
         html.push_str("<div style=\"font-size:0.65rem;color:#9ca3af;margin-top:2px\">ai</div>");

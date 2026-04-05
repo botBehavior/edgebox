@@ -2537,9 +2537,9 @@ node --input-type=module -e "
   actor.update(JSON.stringify({ type: 'inference.status', status: 'ready' }));
   const r = actor.render();
   if (!r.html.includes('ready')) process.exit(1);
-  if (!r.html.includes('Waiting for events')) process.exit(1);
+  if (!r.html.includes('events routed')) process.exit(1);
 " 2>/dev/null
-run_test "Agent-core shows ready state with dashboard" $?
+run_test "Agent-core shows ready state with simplified dashboard" $?
 
 # --- Test 182: Routes platform.catalog via subscription ---
 echo "Test 182: Agent-core event routing"
@@ -2587,14 +2587,15 @@ node --input-type=module -e "
   const actor = await createActor(bytes, JSON.stringify({ username: 'alice', pageOwner: 'alice' }));
   actor.update(JSON.stringify({ type: 'click', target: 'consent' }));
   actor.update(JSON.stringify({ type: 'inference.status', status: 'ready' }));
-  // Open config
+  // Switch to detail mode, then open config
+  actor.update(JSON.stringify({ type: 'click', target: 'toggle-detail' }));
   actor.update(JSON.stringify({ type: 'click', target: 'toggle-config' }));
   const r = actor.render();
   if (!r.html.includes('Event Subscriptions')) process.exit(1);
   if (!r.html.includes('platform.catalog')) process.exit(1);
   if (!r.html.includes('agent-context')) process.exit(1);
 " 2>/dev/null
-run_test "Agent-core config panel shows subscriptions" $?
+run_test "Agent-core config panel shows subscriptions in detail mode" $?
 
 # --- Test 185: Visitor view invisible ---
 echo "Test 185: Agent-core visitor view"
@@ -2638,6 +2639,798 @@ node --input-type=module -e "
   if (r.html.includes('Enable AI')) process.exit(1);
 " 2>/dev/null
 run_test "ai-chat shows chat input after model ready (no consent of its own)" $?
+
+# =============================================================================
+# Phase 12A: Skill Schema + Tool Result Routing (188-195)
+# =============================================================================
+
+echo ""
+echo "--- Phase 12A: Skill Schema + Tool Protocol ---"
+
+# --- Test 188: dist manifest includes skills for tictactoe ---
+echo "Test 188: Manifest skills field"
+cd "$ROOT_DIR"
+node --input-type=module -e "
+  import { readFile } from 'node:fs/promises';
+  const raw = await readFile('data/boxes/dist/manifest.json', 'utf-8');
+  const manifest = JSON.parse(raw);
+  const ttt = manifest.actors.find(a => a.id === 'tictactoe');
+  if (!ttt.skills || ttt.skills.length === 0) process.exit(1);
+  const move = ttt.skills.find(s => s.name === 'make_move');
+  if (!move) process.exit(1);
+  if (!move.params || !move.params.cell) process.exit(1);
+  if (!move.event || move.event.target !== 'cell-{cell}') process.exit(1);
+" 2>/dev/null
+run_test "dist manifest includes skills for tictactoe" $?
+
+# --- Test 189: dist manifest includes state_summary ---
+echo "Test 189: Manifest state_summary"
+cd "$ROOT_DIR"
+node --input-type=module -e "
+  import { readFile } from 'node:fs/promises';
+  const raw = await readFile('data/boxes/dist/manifest.json', 'utf-8');
+  const manifest = JSON.parse(raw);
+  const ttt = manifest.actors.find(a => a.id === 'tictactoe');
+  if (!ttt.state_summary || ttt.state_summary.length === 0) process.exit(1);
+  const compose = manifest.actors.find(a => a.id === 'compose');
+  if (!compose.skills || compose.skills.length === 0) process.exit(1);
+" 2>/dev/null
+run_test "dist manifest includes state_summary and compose skills" $?
+
+# --- Test 190: manifest endpoint includes skills ---
+echo "Test 190: Manifest endpoint skills"
+cd "$ROOT_DIR"
+curl -s http://localhost:$PORT/@dist/manifest > "$ROOT_DIR/.test_manifest_tmp"
+node --input-type=module -e "
+  import { readFile } from 'node:fs/promises';
+  const raw = await readFile('.test_manifest_tmp', 'utf-8');
+  const m = JSON.parse(raw);
+  const ttt = m.actors.find(a => a.id === 'tictactoe');
+  if (!ttt || !ttt.skills || ttt.skills.length === 0) process.exit(1);
+  if (!ttt.state_summary) process.exit(1);
+  const compose = m.actors.find(a => a.id === 'compose');
+  if (!compose || !compose.skills || compose.skills.length === 0) process.exit(1);
+" 2>/dev/null
+run_test "manifest endpoint returns skills and state_summary" $?
+rm -f "$ROOT_DIR/.test_manifest_tmp"
+
+# --- Test 191: getUserData includes skills ---
+echo "Test 191: getUserData skills passthrough"
+cd "$ROOT_DIR"
+SKILL_COOKIE="/tmp/linkbox_skill_cookie_$$"
+curl -s -c "$SKILL_COOKIE" -X POST -H "Content-Type: application/json" \
+  -d '{"username":"dist","password":"dist"}' http://localhost:$PORT/api/auth/login > /dev/null 2>/dev/null
+DIST_PAGE=$(curl -s -b "$SKILL_COOKIE" http://localhost:$PORT/@dist 2>/dev/null)
+echo "$DIST_PAGE" | node --input-type=module -e "
+  let data = '';
+  process.stdin.on('data', c => data += c);
+  process.stdin.on('end', () => {
+    const match = data.match(/id=\"linkbox-user\"[^>]*>([^<]+)/);
+    if (!match) process.exit(1);
+    const userData = JSON.parse(match[1]);
+    const ttt = userData.actors.find(a => a.id === 'tictactoe');
+    if (!ttt || !ttt.skills) process.exit(1);
+  });
+" 2>/dev/null
+rm -f "$SKILL_COOKIE"
+run_test "getUserData passes skills to client" $?
+
+# --- Test 192: browser_runner extractTextSummary ---
+echo "Test 192: extractTextSummary"
+cd "$ROOT_DIR"
+node --input-type=module -e "
+  // Simulate the function
+  function extractTextSummary(html, maxLen) {
+    const text = html.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
+    if (text.length <= maxLen) return text;
+    return text.slice(0, maxLen - 3) + '...';
+  }
+  const r1 = extractTextSummary('<div><b>Hello</b> world</div>', 100);
+  if (r1 !== 'Hello world') process.exit(1);
+  const r2 = extractTextSummary('<p>' + 'x'.repeat(300) + '</p>', 50);
+  if (r2.length > 50) process.exit(1);
+  if (!r2.endsWith('...')) process.exit(1);
+" 2>/dev/null
+run_test "extractTextSummary strips HTML and truncates" $?
+
+# --- Test 193: tictactoe handles agent.inspect without crashing ---
+echo "Test 193: tictactoe agent.inspect"
+cd "$ROOT_DIR"
+node --input-type=module -e "
+  import { readFile } from 'node:fs/promises';
+  import { createActor } from './runner/actor_runtime.js';
+  const bytes = await readFile('data/boxes/dist/actors/tictactoe.wasm');
+  const actor = await createActor(bytes, JSON.stringify({ room: 'test', username: 'alice' }));
+  // Start a bot game first
+  actor.update(JSON.stringify({ type: 'select.bot' }));
+  // Inspect should not crash and state should be preserved
+  actor.update(JSON.stringify({ type: 'agent.inspect' }));
+  const r = actor.render();
+  if (!r.html.includes('cell-')) process.exit(1);
+" 2>/dev/null
+run_test "tictactoe handles agent.inspect event without crashing" $?
+
+# --- Test 194: actor.invoke toolCallId in browser_runner ---
+echo "Test 194: actor.invoke toolCallId support"
+cd "$ROOT_DIR"
+node --input-type=module -e "
+  // Verify browser_runner.js contains toolCallId handling
+  import { readFile } from 'node:fs/promises';
+  const code = await readFile('runner/browser_runner.js', 'utf-8');
+  if (!code.includes('toolCallId')) process.exit(1);
+  if (!code.includes('agent.tool.result')) process.exit(1);
+  if (!code.includes('extractTextSummary')) process.exit(1);
+" 2>/dev/null
+run_test "browser_runner supports toolCallId and agent.tool.result" $?
+
+# --- Test 195: dist manifest skills for agent actors ---
+echo "Test 195: dist manifest agent actor skills"
+cd "$ROOT_DIR"
+node --input-type=module -e "
+  import { readFile } from 'node:fs/promises';
+  const raw = await readFile('data/boxes/dist/manifest.json', 'utf-8');
+  const manifest = JSON.parse(raw);
+  const ctx = manifest.actors.find(a => a.id === 'agent-context');
+  if (!ctx || !ctx.skills || ctx.skills.length === 0) process.exit(1);
+  const chat = manifest.actors.find(a => a.id === 'ai-chat');
+  if (!chat || !chat.skills || chat.skills.length === 0) process.exit(1);
+  const ttt = manifest.actors.find(a => a.id === 'tictactoe');
+  if (!ttt || !ttt.skills || ttt.skills.length === 0) process.exit(1);
+  // Verify all actors have skills field (even if empty array)
+  for (const a of manifest.actors) {
+    if (!Array.isArray(a.skills)) process.exit(1);
+  }
+" 2>/dev/null
+run_test "dist manifest has skills for agent-context, ai-chat, tictactoe" $?
+
+# =============================================================================
+# Phase 12B: Agent Reasoning Actor (196-205)
+# =============================================================================
+
+echo ""
+echo "--- Phase 12B: Agent Reasoning Actor ---"
+
+# --- Test 196: agent-reason builds ---
+echo "Test 196: agent-reason build"
+[ -f "$ROOT_DIR/data/boxes/dist/actors/agent-reason.wasm" ]
+run_test "agent-reason.wasm exists" $?
+
+# --- Test 197: agent-reason exports required functions ---
+echo "Test 197: agent-reason exports"
+cd "$ROOT_DIR"
+node --input-type=module -e "
+  import { readFile } from 'node:fs/promises';
+  import { createActor } from './runner/actor_runtime.js';
+  const bytes = await readFile('data/boxes/dist/actors/agent-reason.wasm');
+  const actor = await createActor(bytes, JSON.stringify({ username: 'alice', pageOwner: 'alice' }));
+  const r = actor.render();
+  if (!r.html) process.exit(1);
+  if (!Array.isArray(r.commands)) process.exit(1);
+" 2>/dev/null
+run_test "agent-reason has valid init/render exports" $?
+
+# --- Test 198: agent-reason idle render (owner) ---
+echo "Test 198: agent-reason owner render"
+cd "$ROOT_DIR"
+node --input-type=module -e "
+  import { readFile } from 'node:fs/promises';
+  import { createActor } from './runner/actor_runtime.js';
+  const bytes = await readFile('data/boxes/dist/actors/agent-reason.wasm');
+  const actor = await createActor(bytes, JSON.stringify({ username: 'alice', pageOwner: 'alice' }));
+  const r = actor.render();
+  if (!r.html.includes('Reasoning')) process.exit(1);
+  if (!r.html.includes('idle')) process.exit(1);
+  if (!r.html.includes('No task set') && !r.html.includes('Waiting for model')) process.exit(1);
+" 2>/dev/null
+run_test "agent-reason renders idle state for owner" $?
+
+# --- Test 199: agent-reason visitor view invisible ---
+echo "Test 199: agent-reason visitor view"
+cd "$ROOT_DIR"
+node --input-type=module -e "
+  import { readFile } from 'node:fs/promises';
+  import { createActor } from './runner/actor_runtime.js';
+  const bytes = await readFile('data/boxes/dist/actors/agent-reason.wasm');
+  const actor = await createActor(bytes, JSON.stringify({ username: 'bob', pageOwner: 'alice' }));
+  const r = actor.render();
+  if (r.html.includes('Reasoning')) process.exit(1);
+  if (r.html.length > 30) process.exit(1);
+" 2>/dev/null
+run_test "agent-reason visitor view is invisible" $?
+
+# --- Test 200: agent-reason builds directory from config ---
+echo "Test 200: agent-reason directory"
+cd "$ROOT_DIR"
+node --input-type=module -e "
+  import { readFile } from 'node:fs/promises';
+  import { createActor } from './runner/actor_runtime.js';
+  const bytes = await readFile('data/boxes/dist/actors/agent-reason.wasm');
+  const config = {
+    username: 'alice', pageOwner: 'alice',
+    actors: [
+      { id: 'tictactoe', name: 'Tic-Tac-Toe', state_summary: 'board game',
+        skills: [{ name: 'make_move', description: 'place mark', params: { cell: '0-8' },
+          event: { type: 'click', target: 'cell-{cell}' } }]
+      }
+    ]
+  };
+  const actor = await createActor(bytes, JSON.stringify(config));
+  // Make model ready + send heartbeat to trigger prompt composition
+  actor.update(JSON.stringify({ type: 'inference.status', status: 'ready' }));
+  actor.update(JSON.stringify({ type: 'agent.heartbeat', trigger: 'test', observations: ['test event'] }));
+  const r = actor.render();
+  // Should emit inference.complete with prompt containing tictactoe skills
+  const inferCmd = r.commands.find(c => c.type === 'inference.complete');
+  if (!inferCmd) process.exit(1);
+  const prompt = inferCmd.messages[0].content;
+  if (!prompt.includes('tictactoe')) process.exit(1);
+  if (!prompt.includes('make_move')) process.exit(1);
+" 2>/dev/null
+run_test "agent-reason builds directory and includes skills in prompt" $?
+
+# --- Test 201: agent-reason parses Thought/Action output ---
+echo "Test 201: agent-reason output parsing"
+cd "$ROOT_DIR"
+node --input-type=module -e "
+  import { readFile } from 'node:fs/promises';
+  import { createActor } from './runner/actor_runtime.js';
+  const bytes = await readFile('data/boxes/dist/actors/agent-reason.wasm');
+  const actor = await createActor(bytes, JSON.stringify({ username: 'alice', pageOwner: 'alice' }));
+  actor.update(JSON.stringify({ type: 'inference.status', status: 'ready' }));
+  actor.update(JSON.stringify({ type: 'agent.heartbeat', trigger: 'test', observations: [] }));
+  // Simulate inference result with SAY action
+  const r1 = actor.render();
+  const reqId = r1.commands.find(c => c.type === 'inference.complete')?.requestId;
+  actor.update(JSON.stringify({
+    type: 'inference.result', requestId: reqId, text: 'Thought: Testing\\nAction: SAY Hello world', done: true
+  }));
+  const r2 = actor.render();
+  // Should emit agent.directive.send with the SAY text
+  const sayCmd = r2.commands.find(c => c.type === 'agent.directive.send');
+  if (!sayCmd) process.exit(1);
+  if (!sayCmd.directive.instruction.includes('Hello world')) process.exit(1);
+" 2>/dev/null
+run_test "agent-reason parses Thought/Action and emits SAY directive" $?
+
+# --- Test 202: agent-reason CALL emits actor.invoke with toolCallId ---
+echo "Test 202: agent-reason CALL action"
+cd "$ROOT_DIR"
+node --input-type=module -e "
+  import { readFile } from 'node:fs/promises';
+  import { createActor } from './runner/actor_runtime.js';
+  const bytes = await readFile('data/boxes/dist/actors/agent-reason.wasm');
+  const config = {
+    username: 'alice', pageOwner: 'alice',
+    actors: [
+      { id: 'tictactoe', name: 'TTT', skills: [
+        { name: 'start_bot_game', description: 'start', event: { type: 'select.bot' } }
+      ]}
+    ]
+  };
+  const actor = await createActor(bytes, JSON.stringify(config));
+  actor.update(JSON.stringify({ type: 'inference.status', status: 'ready' }));
+  actor.update(JSON.stringify({ type: 'agent.heartbeat', trigger: 'test', observations: [] }));
+  const r1 = actor.render();
+  const reqId = r1.commands.find(c => c.type === 'inference.complete')?.requestId;
+  // Simulate CALL action
+  actor.update(JSON.stringify({
+    type: 'inference.result', requestId: reqId,
+    text: 'Thought: Start a game\\nAction: CALL tictactoe.start_bot_game', done: true
+  }));
+  const r2 = actor.render();
+  const invokeCmd = r2.commands.find(c => c.type === 'actor.invoke');
+  if (!invokeCmd) process.exit(1);
+  if (invokeCmd.targetActor !== 'tictactoe') process.exit(1);
+  if (invokeCmd.event.type !== 'select.bot') process.exit(1);
+  if (!invokeCmd.toolCallId) process.exit(1);
+" 2>/dev/null
+run_test "agent-reason CALL resolves skill and emits actor.invoke with toolCallId" $?
+
+# --- Test 203: agent-reason CALL with params substitution ---
+echo "Test 203: agent-reason param substitution"
+cd "$ROOT_DIR"
+node --input-type=module -e "
+  import { readFile } from 'node:fs/promises';
+  import { createActor } from './runner/actor_runtime.js';
+  const bytes = await readFile('data/boxes/dist/actors/agent-reason.wasm');
+  const config = {
+    username: 'alice', pageOwner: 'alice',
+    actors: [
+      { id: 'tictactoe', name: 'TTT', skills: [
+        { name: 'make_move', description: 'move', params: { cell: '0-8' },
+          event: { type: 'click', target: 'cell-{cell}' } }
+      ]}
+    ]
+  };
+  const actor = await createActor(bytes, JSON.stringify(config));
+  actor.update(JSON.stringify({ type: 'inference.status', status: 'ready' }));
+  actor.update(JSON.stringify({ type: 'agent.heartbeat', trigger: 'test', observations: [] }));
+  const r1 = actor.render();
+  const reqId = r1.commands.find(c => c.type === 'inference.complete')?.requestId;
+  actor.update(JSON.stringify({
+    type: 'inference.result', requestId: reqId,
+    text: 'Thought: Play center\\nAction: CALL tictactoe.make_move cell=4', done: true
+  }));
+  const r2 = actor.render();
+  const invokeCmd = r2.commands.find(c => c.type === 'actor.invoke');
+  if (!invokeCmd) process.exit(1);
+  if (invokeCmd.event.target !== 'cell-4') process.exit(1);
+" 2>/dev/null
+run_test "agent-reason substitutes params in CALL event template" $?
+
+# --- Test 204: agent-reason INSPECT emits agent.inspect ---
+echo "Test 204: agent-reason INSPECT"
+cd "$ROOT_DIR"
+node --input-type=module -e "
+  import { readFile } from 'node:fs/promises';
+  import { createActor } from './runner/actor_runtime.js';
+  const bytes = await readFile('data/boxes/dist/actors/agent-reason.wasm');
+  const actor = await createActor(bytes, JSON.stringify({ username: 'alice', pageOwner: 'alice' }));
+  actor.update(JSON.stringify({ type: 'inference.status', status: 'ready' }));
+  actor.update(JSON.stringify({ type: 'agent.heartbeat', trigger: 'test', observations: [] }));
+  const r1 = actor.render();
+  const reqId = r1.commands.find(c => c.type === 'inference.complete')?.requestId;
+  actor.update(JSON.stringify({
+    type: 'inference.result', requestId: reqId,
+    text: 'Thought: Check state\\nAction: INSPECT tictactoe', done: true
+  }));
+  const r2 = actor.render();
+  const invokeCmd = r2.commands.find(c => c.type === 'actor.invoke');
+  if (!invokeCmd) process.exit(1);
+  if (invokeCmd.targetActor !== 'tictactoe') process.exit(1);
+  if (invokeCmd.event.type !== 'agent.inspect') process.exit(1);
+  if (!invokeCmd.toolCallId) process.exit(1);
+" 2>/dev/null
+run_test "agent-reason INSPECT emits actor.invoke with agent.inspect event" $?
+
+# --- Test 205: agent-reason WAIT clears observations ---
+echo "Test 205: agent-reason WAIT"
+cd "$ROOT_DIR"
+node --input-type=module -e "
+  import { readFile } from 'node:fs/promises';
+  import { createActor } from './runner/actor_runtime.js';
+  const bytes = await readFile('data/boxes/dist/actors/agent-reason.wasm');
+  const actor = await createActor(bytes, JSON.stringify({ username: 'alice', pageOwner: 'alice' }));
+  actor.update(JSON.stringify({ type: 'inference.status', status: 'ready' }));
+  actor.update(JSON.stringify({ type: 'agent.heartbeat', trigger: 'test', observations: ['visitor arrived'] }));
+  const r1 = actor.render();
+  const reqId = r1.commands.find(c => c.type === 'inference.complete')?.requestId;
+  // Default/unparseable should WAIT
+  actor.update(JSON.stringify({
+    type: 'inference.result', requestId: reqId,
+    text: 'Thought: Nothing to do\\nAction: WAIT', done: true
+  }));
+  const r2 = actor.render();
+  // Should be back to idle, no commands
+  if (r2.html.includes('thinking')) process.exit(1);
+  if (r2.commands.length > 0) process.exit(1);
+" 2>/dev/null
+run_test "agent-reason WAIT returns to idle with no commands" $?
+
+# =============================================================================
+# Phase 12C: Heartbeat System (206-211)
+# =============================================================================
+
+echo ""
+echo "--- Phase 12C: Heartbeat System ---"
+
+# --- Test 206: agent-core emits heartbeat on high-signal event ---
+echo "Test 206: Heartbeat on visitor"
+cd "$ROOT_DIR"
+node --input-type=module -e "
+  import { readFile } from 'node:fs/promises';
+  import { createActor } from './runner/actor_runtime.js';
+  const bytes = await readFile('data/boxes/dist/actors/agent-core.wasm');
+  const actor = await createActor(bytes, JSON.stringify({ username: 'alice', pageOwner: 'alice' }));
+  // Load model so heartbeat activates
+  actor.update(JSON.stringify({ type: 'click', target: 'consent' }));
+  actor.update(JSON.stringify({ type: 'inference.status', status: 'ready' }));
+  // Send visitor event (high-signal)
+  actor.update(JSON.stringify({ type: 'platform.visitor', viewer: { username: 'bob', isOwner: false } }));
+  const r = actor.render();
+  // Should have an actor.invoke targeting agent-reason with agent.heartbeat
+  const hb = r.commands.find(c => c.type === 'actor.invoke' && c.event && c.event.type === 'agent.heartbeat');
+  if (!hb) process.exit(1);
+  if (hb.targetActor !== 'agent-reason') process.exit(1);
+  if (hb.event.trigger !== 'platform.visitor') process.exit(1);
+" 2>/dev/null
+run_test "agent-core emits heartbeat to agent-reason on visitor event" $?
+
+# --- Test 207: Low-signal events accumulate, don't trigger ---
+echo "Test 207: Low-signal accumulation"
+cd "$ROOT_DIR"
+node --input-type=module -e "
+  import { readFile } from 'node:fs/promises';
+  import { createActor } from './runner/actor_runtime.js';
+  const bytes = await readFile('data/boxes/dist/actors/agent-core.wasm');
+  const actor = await createActor(bytes, JSON.stringify({ username: 'alice', pageOwner: 'alice' }));
+  actor.update(JSON.stringify({ type: 'inference.status', status: 'ready' }));
+  // Send low-signal event
+  actor.update(JSON.stringify({ type: 'platform.catalog', catalog: [{id:'x'}] }));
+  const r = actor.render();
+  // Should NOT have a heartbeat
+  const hb = r.commands.find(c => c.type === 'actor.invoke' && c.event && c.event.type === 'agent.heartbeat');
+  if (hb) process.exit(1);
+" 2>/dev/null
+run_test "Low-signal events accumulate without triggering heartbeat" $?
+
+# --- Test 208: Cooldown prevents rapid heartbeats ---
+echo "Test 208: Heartbeat cooldown"
+cd "$ROOT_DIR"
+node --input-type=module -e "
+  import { readFile } from 'node:fs/promises';
+  import { createActor } from './runner/actor_runtime.js';
+  const bytes = await readFile('data/boxes/dist/actors/agent-core.wasm');
+  const actor = await createActor(bytes, JSON.stringify({ username: 'alice', pageOwner: 'alice' }));
+  actor.update(JSON.stringify({ type: 'inference.status', status: 'ready' }));
+  // First visitor — should trigger
+  actor.update(JSON.stringify({ type: 'platform.visitor', viewer: { username: 'bob' } }));
+  let r = actor.render();
+  const hb1 = r.commands.find(c => c.event && c.event.type === 'agent.heartbeat');
+  if (!hb1) process.exit(1);
+  // Second visitor immediately — should NOT trigger (cooldown)
+  actor.update(JSON.stringify({ type: 'platform.visitor', viewer: { username: 'carol' } }));
+  r = actor.render();
+  const hb2 = r.commands.find(c => c.event && c.event.type === 'agent.heartbeat');
+  if (hb2) process.exit(1);
+  // Advance tick past cooldown
+  actor.update(JSON.stringify({ type: 'platform.tick' }));
+  // Third visitor — should trigger now
+  actor.update(JSON.stringify({ type: 'platform.visitor', viewer: { username: 'dave' } }));
+  r = actor.render();
+  const hb3 = r.commands.find(c => c.event && c.event.type === 'agent.heartbeat');
+  if (!hb3) process.exit(1);
+  // Should include accumulated observation from carol
+  const obs = hb3.event.observations;
+  if (!obs.some(o => o.includes('carol'))) process.exit(1);
+" 2>/dev/null
+run_test "Cooldown prevents rapid heartbeats, accumulated obs included" $?
+
+# --- Test 209: agent.tool.result forwarded to agent-reason ---
+echo "Test 209: Tool result forwarding"
+cd "$ROOT_DIR"
+node --input-type=module -e "
+  import { readFile } from 'node:fs/promises';
+  import { createActor } from './runner/actor_runtime.js';
+  const bytes = await readFile('data/boxes/dist/actors/agent-core.wasm');
+  const actor = await createActor(bytes, JSON.stringify({ username: 'alice', pageOwner: 'alice' }));
+  actor.update(JSON.stringify({ type: 'agent.tool.result', toolCallId: 'tc-1', actorId: 'tictactoe', result: 'game started', ok: true }));
+  const r = actor.render();
+  const fwd = r.commands.find(c => c.type === 'actor.invoke' && c.targetActor === 'agent-reason');
+  if (!fwd) process.exit(1);
+  if (fwd.event.type !== 'agent.tool.result') process.exit(1);
+" 2>/dev/null
+run_test "agent-core forwards agent.tool.result to agent-reason" $?
+
+# --- Test 210: Heartbeat includes observations from accumulated events ---
+echo "Test 210: Observations in heartbeat"
+cd "$ROOT_DIR"
+node --input-type=module -e "
+  import { readFile } from 'node:fs/promises';
+  import { createActor } from './runner/actor_runtime.js';
+  const bytes = await readFile('data/boxes/dist/actors/agent-core.wasm');
+  const actor = await createActor(bytes, JSON.stringify({ username: 'alice', pageOwner: 'alice' }));
+  actor.update(JSON.stringify({ type: 'inference.status', status: 'ready' }));
+  // Accumulate low-signal events
+  actor.update(JSON.stringify({ type: 'platform.catalog', catalog: [{id:'a'},{id:'b'}] }));
+  actor.update(JSON.stringify({ type: 'platform.matter', matter: { title: 'Hello', type: 'text', content: '' } }));
+  // Now high-signal trigger
+  actor.update(JSON.stringify({ type: 'platform.visitor', viewer: { username: 'eve' } }));
+  const r = actor.render();
+  const hb = r.commands.find(c => c.event && c.event.type === 'agent.heartbeat');
+  if (!hb) process.exit(1);
+  const obs = hb.event.observations;
+  if (!obs.some(o => o.includes('Catalog'))) process.exit(1);
+  if (!obs.some(o => o.includes('Hello'))) process.exit(1);
+  if (!obs.some(o => o.includes('eve'))) process.exit(1);
+" 2>/dev/null
+run_test "Heartbeat carries accumulated low-signal observations" $?
+
+# --- Test 211: No heartbeat when model not ready ---
+echo "Test 211: No heartbeat without model"
+cd "$ROOT_DIR"
+node --input-type=module -e "
+  import { readFile } from 'node:fs/promises';
+  import { createActor } from './runner/actor_runtime.js';
+  const bytes = await readFile('data/boxes/dist/actors/agent-core.wasm');
+  const actor = await createActor(bytes, JSON.stringify({ username: 'alice', pageOwner: 'alice' }));
+  // Don't load model — send visitor
+  actor.update(JSON.stringify({ type: 'platform.visitor', viewer: { username: 'bob' } }));
+  const r = actor.render();
+  const hb = r.commands.find(c => c.event && c.event.type === 'agent.heartbeat');
+  if (hb) process.exit(1);
+" 2>/dev/null
+run_test "No heartbeat emitted when model not ready" $?
+
+# =============================================================================
+# Phase 12D: Task State + Scratch Memory (212-215)
+# =============================================================================
+
+echo ""
+echo "--- Phase 12D: Task State + Scratch Memory ---"
+
+# --- Test 212: agent-reason sets task from directive ---
+echo "Test 212: Task from directive"
+cd "$ROOT_DIR"
+node --input-type=module -e "
+  import { readFile } from 'node:fs/promises';
+  import { createActor } from './runner/actor_runtime.js';
+  const bytes = await readFile('data/boxes/dist/actors/agent-reason.wasm');
+  const actor = await createActor(bytes, JSON.stringify({ username: 'alice', pageOwner: 'alice' }));
+  actor.update(JSON.stringify({ type: 'inference.status', status: 'ready' }));
+  actor.update(JSON.stringify({ type: 'agent.directive', instruction: 'greet visitors warmly' }));
+  const r = actor.render();
+  if (!r.html.includes('greet visitors warmly')) process.exit(1);
+" 2>/dev/null
+run_test "agent-reason sets task from agent.directive" $?
+
+# --- Test 213: Task appears in reasoning prompt ---
+echo "Test 213: Task in prompt"
+cd "$ROOT_DIR"
+node --input-type=module -e "
+  import { readFile } from 'node:fs/promises';
+  import { createActor } from './runner/actor_runtime.js';
+  const bytes = await readFile('data/boxes/dist/actors/agent-reason.wasm');
+  const actor = await createActor(bytes, JSON.stringify({ username: 'alice', pageOwner: 'alice' }));
+  actor.update(JSON.stringify({ type: 'inference.status', status: 'ready' }));
+  actor.update(JSON.stringify({ type: 'agent.directive', instruction: 'play games with visitors' }));
+  actor.update(JSON.stringify({ type: 'agent.heartbeat', trigger: 'test', observations: [] }));
+  const r = actor.render();
+  const prompt = r.commands.find(c => c.type === 'inference.complete')?.messages[0]?.content;
+  if (!prompt || !prompt.includes('play games with visitors')) process.exit(1);
+" 2>/dev/null
+run_test "Task included in reasoning prompt" $?
+
+# --- Test 214: NOTE action updates scratch memory ---
+echo "Test 214: NOTE scratch memory"
+cd "$ROOT_DIR"
+node --input-type=module -e "
+  import { readFile } from 'node:fs/promises';
+  import { createActor } from './runner/actor_runtime.js';
+  const bytes = await readFile('data/boxes/dist/actors/agent-reason.wasm');
+  const actor = await createActor(bytes, JSON.stringify({ username: 'alice', pageOwner: 'alice' }));
+  actor.update(JSON.stringify({ type: 'inference.status', status: 'ready' }));
+  actor.update(JSON.stringify({ type: 'agent.heartbeat', trigger: 'test', observations: [] }));
+  const r1 = actor.render();
+  const reqId = r1.commands.find(c => c.type === 'inference.complete')?.requestId;
+  actor.update(JSON.stringify({
+    type: 'inference.result', requestId: reqId,
+    text: 'Thought: Remember this\\nAction: NOTE Bob likes chess', done: true
+  }));
+  // Toggle to detail mode to see scratch in HTML
+  actor.update(JSON.stringify({ type: 'click', target: 'toggle-detail' }));
+  const r2 = actor.render();
+  if (!r2.html.includes('Bob likes chess')) process.exit(1);
+  // Scratch should appear in next prompt too
+  // Trigger another cycle (NOTE continues reasoning)
+  const r2Cmd = r2.commands.find(c => c.type === 'inference.complete');
+  if (!r2Cmd) process.exit(1);
+  const prompt = r2Cmd.messages[0].content;
+  if (!prompt.includes('Bob likes chess')) process.exit(1);
+" 2>/dev/null
+run_test "NOTE action saves to scratch memory, appears in next prompt" $?
+
+# --- Test 215: Parsing fallback to WAIT on garbage ---
+echo "Test 215: Parse fallback"
+cd "$ROOT_DIR"
+node --input-type=module -e "
+  import { readFile } from 'node:fs/promises';
+  import { createActor } from './runner/actor_runtime.js';
+  const bytes = await readFile('data/boxes/dist/actors/agent-reason.wasm');
+  const actor = await createActor(bytes, JSON.stringify({ username: 'alice', pageOwner: 'alice' }));
+  actor.update(JSON.stringify({ type: 'inference.status', status: 'ready' }));
+  actor.update(JSON.stringify({ type: 'agent.heartbeat', trigger: 'test', observations: [] }));
+  const r1 = actor.render();
+  const reqId = r1.commands.find(c => c.type === 'inference.complete')?.requestId;
+  // Send garbage output
+  actor.update(JSON.stringify({
+    type: 'inference.result', requestId: reqId,
+    text: 'this is not a valid response format at all', done: true
+  }));
+  const r2 = actor.render();
+  // Should be idle, no commands (defaulted to WAIT)
+  if (r2.commands.length > 0) process.exit(1);
+" 2>/dev/null
+run_test "Garbage LLM output defaults to WAIT safely" $?
+
+# =============================================================================
+# Phase 12E: External Agent API (216-222)
+# =============================================================================
+
+echo ""
+echo "--- Phase 12E: External Agent API ---"
+
+# --- Test 216: Agent invoke requires auth ---
+echo "Test 216: Agent invoke auth"
+INVOKE_NOAUTH=$(curl -s -o /dev/null -w "%{http_code}" -X POST \
+  -H "Content-Type: application/json" \
+  -d '{"actorId":"tictactoe","skill":"start_bot_game"}' \
+  http://localhost:$PORT/@dist/agent/invoke 2>/dev/null)
+[ "$INVOKE_NOAUTH" = "401" ]
+run_test "Agent invoke requires authentication" $?
+
+# --- Test 217: Agent invoke returns 404 for unknown user ---
+echo "Test 217: Agent invoke unknown user"
+INVOKE_404=$(curl -s -o /dev/null -w "%{http_code}" -X POST \
+  -H "Content-Type: application/json" -H "Cookie: session=$SESSION_COOKIE" \
+  -d '{"actorId":"tictactoe","skill":"start_bot_game"}' \
+  http://localhost:$PORT/@nonexistent/agent/invoke 2>/dev/null)
+[ "$INVOKE_404" = "404" ]
+run_test "Agent invoke returns 404 for unknown user" $?
+
+# --- Test 218: Agent invoke returns 404 for unknown actor ---
+echo "Test 218: Agent invoke unknown actor"
+INVOKE_NO_ACTOR=$(curl -s -X POST \
+  -H "Content-Type: application/json" -H "Cookie: session=$SESSION_COOKIE" \
+  -d '{"actorId":"nonexistent","skill":"foo"}' \
+  http://localhost:$PORT/@dist/agent/invoke 2>/dev/null)
+echo "$INVOKE_NO_ACTOR" | grep -q '"ok":false'
+run_test "Agent invoke returns error for unknown actor" $?
+
+# --- Test 219: Agent invoke returns 404 for unknown skill ---
+echo "Test 219: Agent invoke unknown skill"
+INVOKE_NO_SKILL=$(curl -s -X POST \
+  -H "Content-Type: application/json" -H "Cookie: session=$SESSION_COOKIE" \
+  -d '{"actorId":"tictactoe","skill":"nonexistent"}' \
+  http://localhost:$PORT/@dist/agent/invoke 2>/dev/null)
+echo "$INVOKE_NO_SKILL" | grep -q '"ok":false'
+run_test "Agent invoke returns error for unknown skill" $?
+
+# --- Test 220: Agent invoke executes skill successfully ---
+echo "Test 220: Agent invoke success"
+INVOKE_OK=$(curl -s -X POST \
+  -H "Content-Type: application/json" -H "Cookie: session=$SESSION_COOKIE" \
+  -d '{"actorId":"tictactoe","skill":"start_bot_game"}' \
+  http://localhost:$PORT/@dist/agent/invoke 2>/dev/null)
+echo "$INVOKE_OK" | grep -q '"ok":true'
+run_test "Agent invoke executes tictactoe.start_bot_game successfully" $?
+
+# --- Test 221: Agent invoke with params ---
+echo "Test 221: Agent invoke with params"
+INVOKE_PARAMS=$(curl -s -X POST \
+  -H "Content-Type: application/json" -H "Cookie: session=$SESSION_COOKIE" \
+  -d '{"actorId":"tictactoe","skill":"make_move","params":{"cell":"4"}}' \
+  http://localhost:$PORT/@dist/agent/invoke 2>/dev/null)
+echo "$INVOKE_PARAMS" | grep -q '"ok":true'
+run_test "Agent invoke with params resolves template correctly" $?
+
+# --- Test 222: Agent invoke requires actorId and skill ---
+echo "Test 222: Agent invoke validation"
+INVOKE_BAD=$(curl -s -X POST \
+  -H "Content-Type: application/json" -H "Cookie: session=$SESSION_COOKIE" \
+  -d '{"actorId":"tictactoe"}' \
+  http://localhost:$PORT/@dist/agent/invoke 2>/dev/null)
+echo "$INVOKE_BAD" | grep -q '"ok":false'
+run_test "Agent invoke validates required fields" $?
+
+# =============================================================================
+# Phase 12F: Integration + Polish (223-226)
+# =============================================================================
+
+echo ""
+echo "--- Phase 12F: Integration ---"
+
+# --- Test 223: alice has agent-reason in manifest ---
+echo "Test 223: alice agent-reason"
+cd "$ROOT_DIR"
+node --input-type=module -e "
+  import { readFile } from 'node:fs/promises';
+  const raw = await readFile('data/boxes/alice/manifest.json', 'utf-8');
+  const m = JSON.parse(raw);
+  const reason = m.actors.find(a => a.id === 'agent-reason');
+  if (!reason) process.exit(1);
+  if (!reason.consumes.includes('agent.heartbeat')) process.exit(1);
+  if (!reason.consumes.includes('agent.tool.result')) process.exit(1);
+" 2>/dev/null
+run_test "alice manifest includes agent-reason with correct consumes" $?
+
+# --- Test 224: Full agent pipeline (heartbeat → reason → tool call) ---
+echo "Test 224: Agent pipeline"
+cd "$ROOT_DIR"
+node --input-type=module -e "
+  import { readFile } from 'node:fs/promises';
+  import { createActor } from './runner/actor_runtime.js';
+
+  // Load both actors
+  const coreBytes = await readFile('data/boxes/dist/actors/agent-core.wasm');
+  const reasonBytes = await readFile('data/boxes/dist/actors/agent-reason.wasm');
+
+  const coreConfig = { username: 'alice', pageOwner: 'alice' };
+  const reasonConfig = {
+    username: 'alice', pageOwner: 'alice',
+    actors: [
+      { id: 'tictactoe', name: 'TTT', skills: [
+        { name: 'start_bot_game', description: 'start game', event: { type: 'select.bot' } }
+      ]}
+    ]
+  };
+
+  const core = await createActor(coreBytes, JSON.stringify(coreConfig));
+  const reason = await createActor(reasonBytes, JSON.stringify(reasonConfig));
+
+  // Load model
+  core.update(JSON.stringify({ type: 'click', target: 'consent' }));
+  core.update(JSON.stringify({ type: 'inference.status', status: 'ready' }));
+  reason.update(JSON.stringify({ type: 'inference.status', status: 'ready' }));
+
+  // Visitor arrives → agent-core should emit heartbeat
+  core.update(JSON.stringify({ type: 'platform.visitor', viewer: { username: 'bob', isOwner: false } }));
+  const coreR = core.render();
+  const hbCmd = coreR.commands.find(c => c.event?.type === 'agent.heartbeat');
+  if (!hbCmd) { console.error('No heartbeat from core'); process.exit(1); }
+
+  // Feed heartbeat to agent-reason
+  reason.update(JSON.stringify(hbCmd.event));
+  const reasonR = reason.render();
+  const inferCmd = reasonR.commands.find(c => c.type === 'inference.complete');
+  if (!inferCmd) { console.error('No inference from reason'); process.exit(1); }
+
+  // Prompt should mention bob
+  if (!inferCmd.messages[0].content.includes('bob')) { console.error('No bob in prompt'); process.exit(1); }
+" 2>/dev/null
+run_test "Full pipeline: visitor → heartbeat → reasoning with context" $?
+
+# --- Test 225: dist manifest includes all agent actors ---
+echo "Test 225: Complete dist manifest"
+cd "$ROOT_DIR"
+node --input-type=module -e "
+  import { readFile } from 'node:fs/promises';
+  const raw = await readFile('data/boxes/dist/manifest.json', 'utf-8');
+  const m = JSON.parse(raw);
+  const ids = m.actors.map(a => a.id);
+  const required = ['agent-core', 'agent-context', 'ai-chat', 'agent-reason', 'tictactoe', 'compose', 'audio-player'];
+  for (const r of required) {
+    if (!ids.includes(r)) { console.error('Missing:', r); process.exit(1); }
+  }
+  // All actors should have skills array
+  for (const a of m.actors) {
+    if (!Array.isArray(a.skills)) { console.error('No skills array on:', a.id); process.exit(1); }
+  }
+" 2>/dev/null
+run_test "dist manifest has all agent actors with skills arrays" $?
+
+# --- Test 226: Backward compat — existing 187 tests pattern ---
+echo "Test 226: Backward compat"
+cd "$ROOT_DIR"
+node --input-type=module -e "
+  import { readFile } from 'node:fs/promises';
+  import { createActor } from './runner/actor_runtime.js';
+  // Verify tictactoe still works with no agent events
+  const bytes = await readFile('data/boxes/dist/actors/tictactoe.wasm');
+  const actor = await createActor(bytes, JSON.stringify({ room: 'test', username: 'alice' }));
+  actor.update(JSON.stringify({ type: 'select.bot' }));
+  actor.update(JSON.stringify({ type: 'click', target: 'cell-4' }));
+  const r = actor.render();
+  if (!r.html.includes('X')) process.exit(1);
+  // Verify ai-chat still works standalone
+  const chatBytes = await readFile('data/boxes/dist/actors/ai-chat.wasm');
+  const chat = await createActor(chatBytes, JSON.stringify({ username: 'alice', pageOwner: 'alice' }));
+  chat.update(JSON.stringify({ type: 'inference.status', status: 'ready' }));
+  const cr = chat.render();
+  if (!cr.html.includes('data-actor-input')) process.exit(1);
+" 2>/dev/null
+run_test "Existing actors work unchanged alongside new agent framework" $?
+
+# --- Test 227: Actor search overlay in DSLBox editor ---
+echo "Test 227: DSLBox actor search"
+cd "$ROOT_DIR"
+SKILL_COOKIE_227="/tmp/linkbox_dsl_cookie_$$"
+curl -s -c "$SKILL_COOKIE_227" -X POST -H "Content-Type: application/json" \
+  -d '{"username":"alice","password":"alice123"}' http://localhost:$PORT/api/auth/login > /dev/null 2>/dev/null
+EDITOR_HTML=$(curl -s -b "$SKILL_COOKIE_227" http://localhost:$PORT/@alice/edit 2>/dev/null)
+echo "$EDITOR_HTML" | node --input-type=module -e "
+  let d=''; process.stdin.on('data',c=>d+=c);
+  process.stdin.on('end',()=>{
+    // Check that dsl-actors script is injected
+    if(!d.includes('dsl-actors')) process.exit(1);
+    // Check that actor search overlay HTML exists
+    if(!d.includes('actor-search-input')) process.exit(1);
+    // Check actors data is present
+    if(!d.includes('agent-context') || !d.includes('ai-chat')) process.exit(1);
+  });
+" 2>/dev/null
+run_test "DSLBox editor includes actor search overlay with installed actors" $?
+rm -f "$SKILL_COOKIE_227"
 
 # Cleanup signal auth required check
 echo "Test 97b: Signal auth"

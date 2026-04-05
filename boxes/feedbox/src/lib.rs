@@ -95,9 +95,13 @@ h1{font-size:1.4rem;margin-bottom:1.5rem}
 
     // Posts
     if feed.posts.is_empty() {
-        html.push_str("<div class=\"empty\"><p>No posts yet.</p>");
+        html.push_str("<div class=\"empty\">");
+        html.push_str("<div style=\"font-size:1.5rem;margin-bottom:0.5rem\">&#x1F4ED;</div>");
+        html.push_str("<p style=\"font-weight:500;margin-bottom:0.25rem\">Your feed is empty</p>");
         if is_logged_in {
-            html.push_str("<p>Follow some people to see their posts here.</p>");
+            html.push_str("<p>Visit <a href=\"/marketplace\" style=\"color:#2563eb\">Explore</a> to find users and subscribe to their content.</p>");
+        } else {
+            html.push_str("<p><a href=\"/login\" style=\"color:#2563eb\">Log in</a> to subscribe to users and see their posts.</p>");
         }
         html.push_str("</div>");
     } else {

@@ -146,9 +146,13 @@ body{font-family:system-ui,sans-serif;color:#1a1a1a;background:#f5f5f5}
     html.push_str("<div class=\"mkt-grid\" id=\"mkt-grid\">");
 
     if data.items.is_empty() {
-        html.push_str("<div class=\"mkt-empty\"><p>No actors published yet.</p>");
+        html.push_str("<div class=\"mkt-empty\">");
+        html.push_str("<div style=\"font-size:1.5rem;margin-bottom:0.5rem\">&#x1F50D;</div>");
+        html.push_str("<p style=\"font-weight:500\">No actors found</p>");
         if is_logged_in {
-            html.push_str("<p>Be the first to publish an Actor!</p>");
+            html.push_str("<p>Be the first to <strong>publish</strong> an Actor, or check back when more users are online.</p>");
+        } else {
+            html.push_str("<p><a href=\"/login\" style=\"color:#2563eb\">Log in</a> to publish and install actors.</p>");
         }
         html.push_str("</div>");
     } else {

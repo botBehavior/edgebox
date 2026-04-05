@@ -74,7 +74,7 @@ fn render_page(input: Input) -> String {
     // Music (Micro-Actor)
     html.push_str("<div class=\"music-player\" data-audio-src=\"/box-assets/");
     html.push_str(&escape_html(&input.profile.username));
-    html.push_str("/assets/sample-12s.mp3\" data-audio-state=\"paused\" style=\"display:flex;align-items:center;gap:0.75rem;padding:0.75rem;background:#f8f8f8;border-radius:8px\">");
+    html.push_str("/assets/sample-12s.mp3\" data-audio-state=\"paused\" style=\"display:flex;align-items:center;gap:0.75rem;padding:0.75rem;background:var(--box-bg,#f8f8f8);border:1px solid #e5e7eb;border-radius:var(--box-radius,8px)\">");
     html.push_str("<img src=\"");
     html.push_str(&sanitize_url("https://imgs.search.brave.com/ODzvwIvEGOTxe-rGeRR2sT68xuYz81kofy3FT6GPTWI/rs:fit:860:0:0:0/g:ce/aHR0cHM6Ly9tZWRp/YS5nZXR0eWltYWdl/cy5jb20vaWQvMTQy/NDc3MzYzL3Bob3Rv/L25ldy15b3JrLW55/LXBoaW5lYXMtYW5k/LWZlcmItdmlzaXQt/dGhlLWVtcGlyZS1z/dGF0ZS1idWlsZGlu/Zy1vbi1hcHJpbC01/LTIwMTItaW4tbmV3/LXlvcmstY2l0eS5q/cGc_cz02MTJ4NjEy/Jnc9MCZrPTIwJmM9/MUZWZl96alhoNGxi/dHlLeWVqMENETXFI/Y3J0SmdCX1lGakt0/WG5GMjJaRT0"));
     html.push_str("\" style=\"width:64px;height:64px;object-fit:cover;border-radius:4px\">");
@@ -85,9 +85,9 @@ fn render_page(input: Input) -> String {
     html.push_str("<div style=\"font-size:0.85rem;color:#666\">");
     html.push_str(&escape_html("tone"));
     html.push_str("</div></div>");
-    html.push_str("<button data-audio-action=\"toggle\" style=\"width:36px;height:36px;border-radius:50%;border:none;background:#2563eb;color:#fff;font-size:1rem;cursor:pointer\">&#9654;</button>");
-    html.push_str("<div class=\"progress-bar\" data-audio-position=\"0\" data-audio-duration=\"0\" style=\"flex:1;height:4px;background:#ddd;border-radius:2px;overflow:hidden\">");
-    html.push_str("<div class=\"progress-fill\" style=\"height:100%;width:0%;background:#2563eb;transition:width 0.3s\"></div>");
+    html.push_str("<button data-audio-action=\"toggle\" style=\"width:36px;height:36px;border-radius:50%;border:none;background:var(--box-accent,#2563eb);color:#fff;font-size:1rem;cursor:pointer;transition:opacity 0.15s\">&#9654;</button>");
+    html.push_str("<div class=\"progress-bar\" data-audio-position=\"0\" data-audio-duration=\"0\" style=\"flex:1;height:6px;background:#e5e7eb;border-radius:3px;overflow:hidden;cursor:pointer\">");
+    html.push_str("<div class=\"progress-fill\" style=\"height:100%;width:0%;background:var(--box-accent,#2563eb);border-radius:3px;transition:width 0.3s\"></div>");
     html.push_str("</div></div>");
     html.push_str("</div>");
 
@@ -119,6 +119,14 @@ fn render_page(input: Input) -> String {
 
     // Actor mount point
     html.push_str("<div data-actor=\"tictactoe\" data-actor-config='{}' data-actor-user=\"");
+    html.push_str(&escape_html(&input.profile.username));
+    html.push_str("\"></div>");
+    html.push_str("</div>");
+
+    html.push_str("<div style=\"grid-column:6/span 5; grid-row:5/span 2\">");
+
+    // Actor mount point
+    html.push_str("<div data-actor=\"agent-reason\" data-actor-config='{}' data-actor-user=\"");
     html.push_str(&escape_html(&input.profile.username));
     html.push_str("\"></div>");
     html.push_str("</div>");

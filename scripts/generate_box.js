@@ -126,12 +126,12 @@ const FRAGMENTS = {
       srcAttr = `
     html.push_str("<div class=\\"music-player\\" data-audio-src=\\"");
     html.push_str(&sanitize_url("${src}"));
-    html.push_str("\\" data-audio-state=\\"paused\\" style=\\"display:flex;align-items:center;gap:0.75rem;padding:0.75rem;background:#f8f8f8;border-radius:8px\\">");`;
+    html.push_str("\\" data-audio-state=\\"paused\\" style=\\"display:flex;align-items:center;gap:0.75rem;padding:0.75rem;background:var(--box-bg,#f8f8f8);border:1px solid #e5e7eb;border-radius:var(--box-radius,8px)\\">");`;
     } else {
       srcAttr = `
     html.push_str("<div class=\\"music-player\\" data-audio-src=\\"/box-assets/");
     html.push_str(&escape_html(&input.profile.username));
-    html.push_str("/${src}\\" data-audio-state=\\"paused\\" style=\\"display:flex;align-items:center;gap:0.75rem;padding:0.75rem;background:#f8f8f8;border-radius:8px\\">");`;
+    html.push_str("/${src}\\" data-audio-state=\\"paused\\" style=\\"display:flex;align-items:center;gap:0.75rem;padding:0.75rem;background:var(--box-bg,#f8f8f8);border:1px solid #e5e7eb;border-radius:var(--box-radius,8px)\\">");`;
     }
 
     let fragment = `
@@ -159,9 +159,9 @@ const FRAGMENTS = {
     html.push_str("<div style=\\"font-size:0.85rem;color:#666\\">");
     html.push_str(&escape_html("${artist}"));
     html.push_str("</div></div>");
-    html.push_str("<button data-audio-action=\\"toggle\\" style=\\"width:36px;height:36px;border-radius:50%;border:none;background:#2563eb;color:#fff;font-size:1rem;cursor:pointer\\">&#9654;</button>");
-    html.push_str("<div class=\\"progress-bar\\" data-audio-position=\\"0\\" data-audio-duration=\\"0\\" style=\\"flex:1;height:4px;background:#ddd;border-radius:2px;overflow:hidden\\">");
-    html.push_str("<div class=\\"progress-fill\\" style=\\"height:100%;width:0%;background:#2563eb;transition:width 0.3s\\"></div>");
+    html.push_str("<button data-audio-action=\\"toggle\\" style=\\"width:36px;height:36px;border-radius:50%;border:none;background:var(--box-accent,#2563eb);color:#fff;font-size:1rem;cursor:pointer;transition:opacity 0.15s\\">&#9654;</button>");
+    html.push_str("<div class=\\"progress-bar\\" data-audio-position=\\"0\\" data-audio-duration=\\"0\\" style=\\"flex:1;height:6px;background:#e5e7eb;border-radius:3px;overflow:hidden;cursor:pointer\\">");
+    html.push_str("<div class=\\"progress-fill\\" style=\\"height:100%;width:0%;background:var(--box-accent,#2563eb);border-radius:3px;transition:width 0.3s\\"></div>");
     html.push_str("</div></div>");`;
 
     return fragment;

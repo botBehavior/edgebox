@@ -53,8 +53,22 @@ struct State {
     // Dashboard
     event_log: Vec<EventEntry>,
     route_count: u32,
+    show_detail: bool,
     // Pending invocations (emitted in render)
     pending_invocations: Vec<PendingInvocation>,
+    // Heartbeat system
+    pending_observations: Vec<String>,
+    last_heartbeat_tick: u64,
+    current_tick: u64,
+    has_sent_heartbeat: bool,
+    pending_heartbeat: Option<PendingHeartbeat>,
+}
+
+#[derive(Serialize, Deserialize, Clone)]
+struct PendingHeartbeat {
+    trigger: String,
+    observations: Vec<String>,
+    timestamp: u64,
 }
 
 #[derive(Serialize, Deserialize, Clone)]
@@ -91,9 +105,18 @@ fn actor_init(config: serde_json::Value) -> State {
         show_config: false,
         event_log: Vec::new(),
         route_count: 0,
+        show_detail: false,
         pending_invocations: Vec::new(),
+        pending_observations: Vec::new(),
+        last_heartbeat_tick: 0,
+        current_tick: 0,
+        has_sent_heartbeat: false,
+        pending_heartbeat: None,
     }
 }
+
+const COOLDOWN_TICKS: u64 = 1; // Minimum ticks between heartbeats (each tick ~15s)
+const MAX_PENDING_OBS: usize = 10;
 
 fn actor_update(mut state: State, event: serde_json::Value) -> State {
     let event_type = event.get("type").and_then(|v| v.as_str()).unwrap_or("");
@@ -101,8 +124,13 @@ fn actor_update(mut state: State, event: serde_json::Value) -> State {
     // Clear one-shot flags
     state.needs_load = false;
     state.pending_invocations.clear();
+    state.pending_heartbeat = None;
 
     match event_type {
+        // --- Tick for cooldown tracking ---
+        "platform.tick" => {
+            state.current_tick += 1;
+        }
         // --- Owner UI ---
         "click" => {
             let target = event.get("target").and_then(|v| v.as_str()).unwrap_or("");
@@ -115,6 +143,9 @@ fn actor_update(mut state: State, event: serde_json::Value) -> State {
                 }
                 "toggle-config" => {
                     state.show_config = !state.show_config;
+                }
+                "toggle-detail" => {
+                    state.show_detail = !state.show_detail;
                 }
                 "clear-logs" => {
                     state.event_log.clear();
@@ -171,7 +202,17 @@ fn actor_update(mut state: State, event: serde_json::Value) -> State {
             }
         }
 
-        // --- Routable platform events ---
+        // --- agent.tool.result: always forward to agent-reason (chain continuation) ---
+        "agent.tool.result" => {
+            state.pending_invocations.push(PendingInvocation {
+                target_actor: "agent-reason".to_string(),
+                event: event.clone(),
+            });
+            log_event(&mut state, event_type, "agent-reason");
+            state.route_count += 1;
+        }
+
+        // --- Routable platform events + heartbeat ---
         _ => {
             // Collect matches first (avoid borrow conflict with log_event)
             let matches: Vec<(String, String)> = state.subscriptions.iter()
@@ -193,6 +234,51 @@ fn actor_update(mut state: State, event: serde_json::Value) -> State {
                 }
                 // Log the first route
                 log_event(&mut state, event_type, &matches[0].0);
+            }
+
+            // --- Heartbeat logic ---
+            if state.model_status == "ready" {
+                let signal = classify_signal(event_type);
+                match signal {
+                    Signal::High => {
+                        // Trigger heartbeat if cooldown elapsed
+                        let cooldown_ok = if !state.has_sent_heartbeat {
+                            true // First heartbeat ever
+                        } else {
+                            state.current_tick >= state.last_heartbeat_tick + COOLDOWN_TICKS
+                        };
+                        if cooldown_ok {
+                            let mut obs = state.pending_observations.clone();
+                            // Add a summary of this trigger event
+                            let trigger_obs = format_event_observation(event_type, &event);
+                            if !trigger_obs.is_empty() {
+                                obs.push(trigger_obs);
+                            }
+                            state.pending_heartbeat = Some(PendingHeartbeat {
+                                trigger: event_type.to_string(),
+                                observations: obs,
+                                timestamp: state.current_tick,
+                            });
+                            state.pending_observations.clear();
+                            state.last_heartbeat_tick = state.current_tick;
+                            state.has_sent_heartbeat = true;
+                        } else {
+                            // Cooldown active — accumulate as observation
+                            let obs = format_event_observation(event_type, &event);
+                            if !obs.is_empty() {
+                                add_pending_observation(&mut state, &obs);
+                            }
+                        }
+                    }
+                    Signal::Low => {
+                        // Just accumulate
+                        let obs = format_event_observation(event_type, &event);
+                        if !obs.is_empty() {
+                            add_pending_observation(&mut state, &obs);
+                        }
+                    }
+                    Signal::None => {}
+                }
             }
         }
     }
@@ -228,13 +314,20 @@ fn actor_render(state: &State) -> ActorOutput {
         color, label
     ));
 
-    // Config toggle
+    // Detail/config toggles
     if state.model_status == "ready" {
-        let cfg_bg = if state.show_config { "#e5e7eb" } else { "transparent" };
+        let detail_label = if state.show_detail { "Simple" } else { "Detail" };
         html.push_str(&format!(
-            "<button data-actor-event='{{\"type\":\"click\",\"target\":\"toggle-config\"}}' style=\"padding:0.15rem 0.4rem;border:1px solid #d1d5db;border-radius:4px;background:{};font-size:0.7rem;cursor:pointer;color:#6b7280\" title=\"Configure subscriptions\">...</button>",
-            cfg_bg
+            "<button data-actor-event='{{\"type\":\"click\",\"target\":\"toggle-detail\"}}' style=\"padding:0.15rem 0.4rem;border:1px solid #d1d5db;border-radius:4px;background:transparent;font-size:0.65rem;cursor:pointer;color:#9ca3af\">{}</button>",
+            detail_label
         ));
+        if state.show_detail {
+            let cfg_bg = if state.show_config { "#e5e7eb" } else { "transparent" };
+            html.push_str(&format!(
+                "<button data-actor-event='{{\"type\":\"click\",\"target\":\"toggle-config\"}}' style=\"padding:0.15rem 0.4rem;border:1px solid #d1d5db;border-radius:4px;background:{};font-size:0.7rem;cursor:pointer;color:#6b7280\" title=\"Configure subscriptions\">...</button>",
+                cfg_bg
+            ));
+        }
     }
 
     html.push_str("</div></div>");
@@ -255,8 +348,14 @@ fn actor_render(state: &State) -> ActorOutput {
             escape_html(&state.load_detail)
         ));
     } else {
-        // --- Ready: show config or dashboard ---
-        if state.show_config {
+        // --- Ready ---
+        if !state.show_detail {
+            // Simplified: one-line status
+            html.push_str(&format!(
+                "<div style=\"font-size:0.8rem;color:#4b5563;padding:0.25rem 0\">{} events routed</div>",
+                state.route_count
+            ));
+        } else if state.show_config {
             render_config(&mut html, state);
         } else {
             render_dashboard(&mut html, state);
@@ -277,6 +376,20 @@ fn actor_render(state: &State) -> ActorOutput {
             "type": "actor.invoke",
             "targetActor": inv.target_actor,
             "event": inv.event
+        }));
+    }
+
+    // Emit heartbeat to agent-reason
+    if let Some(hb) = &state.pending_heartbeat {
+        commands.push(serde_json::json!({
+            "type": "actor.invoke",
+            "targetActor": "agent-reason",
+            "event": {
+                "type": "agent.heartbeat",
+                "trigger": hb.trigger,
+                "observations": hb.observations,
+                "timestamp": hb.timestamp
+            }
         }));
     }
 
@@ -322,6 +435,15 @@ fn render_loading(html: &mut String, state: &State) {
             col, fw, icon, label
         ));
         if is_current && !state.load_detail.is_empty() {
+            // Show visual progress bar for model download stage
+            let pct = extract_percentage(&state.load_detail);
+            if *stage_id == "model" && pct > 0 {
+                html.push_str(&format!(
+                    "<div style=\"margin:0.25rem 0 0.15rem 1.1rem;height:6px;background:#e5e7eb;border-radius:3px;overflow:hidden\">\
+                    <div style=\"height:100%;width:{}%;background:var(--lb-primary,#2563eb);border-radius:3px;transition:width 0.3s\"></div></div>",
+                    pct
+                ));
+            }
             html.push_str(&format!(
                 "<div style=\"padding-left:1.1rem;font-size:0.7rem;color:#6b7280\">{}</div>",
                 escape_html(&state.load_detail)
@@ -381,6 +503,62 @@ fn render_dashboard(html: &mut String, state: &State) {
     }
 }
 
+// --- Signal Classification ---
+
+enum Signal { High, Low, None }
+
+fn classify_signal(event_type: &str) -> Signal {
+    match event_type {
+        "platform.visitor" => Signal::High,
+        "agent.directive" => Signal::High,
+        "platform.catalog" => Signal::Low,
+        "platform.matter" => Signal::Low,
+        "platform.tick" => Signal::None,
+        _ if event_type.starts_with("platform.") => Signal::Low,
+        _ => Signal::None,
+    }
+}
+
+fn format_event_observation(event_type: &str, event: &serde_json::Value) -> String {
+    match event_type {
+        "platform.visitor" => {
+            let name = event.get("viewer")
+                .and_then(|v| v.get("username"))
+                .and_then(|v| v.as_str())
+                .unwrap_or("anonymous");
+            format!("Visitor: {} arrived", name)
+        }
+        "platform.catalog" => {
+            let count = event.get("catalog")
+                .and_then(|c| c.as_array())
+                .map(|a| a.len())
+                .unwrap_or(0);
+            format!("Catalog: {} actors online", count)
+        }
+        "platform.matter" => {
+            let title = event.get("matter")
+                .and_then(|m| m.get("title"))
+                .and_then(|t| t.as_str())
+                .unwrap_or("untitled");
+            format!("New matter: {}", title)
+        }
+        "agent.directive" => {
+            let instr = event.get("instruction")
+                .and_then(|i| i.as_str())
+                .unwrap_or("");
+            format!("Directive: {}", instr)
+        }
+        _ => event_type.to_string(),
+    }
+}
+
+fn add_pending_observation(state: &mut State, obs: &str) {
+    state.pending_observations.push(obs.to_string());
+    if state.pending_observations.len() > MAX_PENDING_OBS {
+        state.pending_observations.remove(0);
+    }
+}
+
 // --- Helpers ---
 
 fn matches_pattern(pattern: &str, event_type: &str) -> bool {
@@ -397,6 +575,24 @@ fn is_stage_complete(current: &str, stage: &str) -> bool {
     let cur_idx = order.iter().position(|&s| s == current).unwrap_or(0);
     let stage_idx = order.iter().position(|&s| s == stage).unwrap_or(99);
     cur_idx > stage_idx
+}
+
+fn extract_percentage(s: &str) -> u32 {
+    // Find a number followed by % in strings like "model: 45%" or "45%"
+    let mut num = 0u32;
+    let mut in_num = false;
+    for c in s.chars() {
+        if c.is_ascii_digit() {
+            in_num = true;
+            num = num * 10 + (c as u32 - '0' as u32);
+        } else if c == '%' && in_num {
+            return if num > 100 { 100 } else { num };
+        } else {
+            in_num = false;
+            num = 0;
+        }
+    }
+    0
 }
 
 fn log_event(state: &mut State, event_type: &str, routed_to: &str) {

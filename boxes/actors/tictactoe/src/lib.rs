@@ -157,6 +157,10 @@ pub fn actor_update(mut state: State, event: serde_json::Value) -> State {
             let room = state.room.clone();
             state = actor_init(serde_json::json!({"room": room}));
         }
+        "agent.inspect" => {
+            // Return structured state summary for agent reasoning
+            // (state unchanged — inspect is read-only)
+        }
         _ => {}
     }
 
@@ -167,7 +171,7 @@ pub fn actor_render(state: &State) -> ActorOutput {
     let mut html = String::with_capacity(2048);
     let mut commands = vec![];
 
-    html.push_str("<div style=\"text-align:center;font-family:system-ui,sans-serif\">");
+    html.push_str("<div style=\"text-align:center;font-family:system-ui,sans-serif;border:1px solid var(--lb-border,#e5e7eb);border-radius:var(--lb-radius,8px);padding:0.75rem;background:var(--lb-bg,#fff)\">");
 
     match state.mode {
         Mode::Selecting => {

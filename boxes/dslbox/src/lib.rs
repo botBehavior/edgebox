@@ -177,6 +177,21 @@ body{font-family:system-ui,sans-serif;color:#1a1a1a;background:#f0f0f5;overflow-
 
 /* Style section class (for test compat) */
 .style-section{}
+
+/* Actor Search Overlay */
+#actor-search{position:fixed;z-index:200;background:#fff;border:1px solid #e0e0e0;border-radius:12px;box-shadow:0 12px 40px rgba(0,0,0,0.2);width:320px;max-height:400px;display:none;flex-direction:column;overflow:hidden}
+#actor-search.active{display:flex}
+#actor-search-input{border:none;outline:none;padding:0.75rem 1rem;font-size:0.9rem;border-bottom:1px solid #e5e7eb;font-family:inherit}
+#actor-search-input::placeholder{color:#9ca3af}
+#actor-search-list{overflow-y:auto;max-height:320px;padding:4px}
+.as-item{display:flex;flex-direction:column;padding:0.5rem 0.75rem;border-radius:8px;cursor:pointer;gap:2px}
+.as-item:hover,.as-item.selected{background:#f0f0ff}
+.as-item-name{font-size:0.85rem;font-weight:600;color:#1a1a1a}
+.as-item-desc{font-size:0.7rem;color:#6b7280;line-height:1.3}
+.as-item-meta{display:flex;gap:4px;flex-wrap:wrap;margin-top:2px}
+.as-tag{font-size:0.6rem;padding:1px 6px;border-radius:10px;background:#f3f4f6;color:#6b7280}
+.as-tag.class-tag{background:#e8e8ff;color:#4338ca}
+.as-empty{padding:1rem;text-align:center;color:#9ca3af;font-size:0.8rem}
 "#);
     html.push_str("</style>");
 
@@ -199,6 +214,7 @@ body{font-family:system-ui,sans-serif;color:#1a1a1a;background:#f0f0f5;overflow-
 
     // Add picker
     html.push_str(r#"<div id="add-picker"></div>"#);
+    html.push_str(r#"<div id="actor-search"><input id="actor-search-input" type="text" placeholder="Search actors..." autocomplete="off"><div id="actor-search-list"></div></div>"#);
 
     // Status
     html.push_str(r#"<div id="status"></div>"#);
@@ -598,12 +614,103 @@ function showAddPicker(x,y){
   ap.querySelectorAll('.ap-card').forEach(card=>{
     card.addEventListener('click',function(){
       const type=card.dataset.addType;
-      addViewAt(type,ap._gridX,ap._gridY);
-      closeAddPicker();
+      if(type==='actor'){
+        closeAddPicker();
+        showActorSearch(ap._gridX,ap._gridY);
+      }else{
+        addViewAt(type,ap._gridX,ap._gridY);
+        closeAddPicker();
+      }
     });
   });
 }
 function closeAddPicker(){document.getElementById('add-picker').classList.remove('active')}
+
+// === Actor Search (Fuzzy Finder) ===
+const _installedActors=(function(){
+  try{const el=document.getElementById('dsl-actors');return el?JSON.parse(el.textContent):[];}catch(e){return[];}
+})();
+let _actorSearchGridX=0,_actorSearchGridY=0,_actorSearchIdx=0;
+
+function showActorSearch(gridX,gridY){
+  _actorSearchGridX=gridX;_actorSearchGridY=gridY;_actorSearchIdx=0;
+  const as=document.getElementById('actor-search');
+  const input=document.getElementById('actor-search-input');
+  // Position near center of viewport
+  as.style.left=Math.max(20,Math.min(window.innerWidth-340,(gridX||window.innerWidth/2)-160))+'px';
+  as.style.top=Math.max(60,Math.min(window.innerHeight-420,(gridY||300)-50))+'px';
+  as.style.position='fixed';
+  as.classList.add('active');
+  input.value='';
+  renderActorList('');
+  setTimeout(()=>input.focus(),50);
+}
+function closeActorSearch(){document.getElementById('actor-search').classList.remove('active')}
+
+function renderActorList(query){
+  const list=document.getElementById('actor-search-list');
+  const q=query.toLowerCase();
+  // Filter: already-placed actors dimmed
+  const placed=new Set(state.spec.layout.filter(n=>n.type==='actor'&&n.actorId).map(n=>n.actorId));
+  const matches=_installedActors.filter(a=>{
+    if(!q)return true;
+    const haystack=(a.id+' '+a.name+' '+(a.description||'')+' '+(a.tags||[]).join(' ')).toLowerCase();
+    return haystack.includes(q);
+  });
+  if(matches.length===0){
+    list.innerHTML='<div class="as-empty">No actors found</div>';
+    return;
+  }
+  _actorSearchIdx=Math.min(_actorSearchIdx,matches.length-1);
+  list.innerHTML=matches.map((a,i)=>{
+    const isPlaced=placed.has(a.id);
+    const sel=i===_actorSearchIdx?' selected':'';
+    const dim=isPlaced?' style="opacity:0.5"':'';
+    const tags=(a.tags||[]).map(t=>'<span class="as-tag">'+t+'</span>').join('');
+    const classBadge='<span class="as-tag class-tag">'+a.class+'</span>';
+    const skillCount=(a.skills||[]).length;
+    const skillLabel=skillCount?'<span class="as-tag">'+skillCount+' skill'+(skillCount>1?'s':'')+'</span>':'';
+    return '<div class="as-item'+sel+'" data-actor-id="'+a.id+'"'+dim+'>'+
+      '<div class="as-item-name">'+a.name+(isPlaced?' &#10003;':'')+'</div>'+
+      '<div class="as-item-desc">'+(a.description||'')+'</div>'+
+      '<div class="as-item-meta">'+classBadge+tags+skillLabel+'</div>'+
+    '</div>';
+  }).join('');
+  list.querySelectorAll('.as-item').forEach(item=>{
+    item.addEventListener('click',()=>selectActor(item.dataset.actorId));
+  });
+}
+
+function selectActor(actorId){
+  closeActorSearch();
+  snapshot();
+  const wrap=document.getElementById('canvas-wrap').getBoundingClientRect();
+  const cw=cellW();
+  let col=Math.max(1,Math.min(COLS,Math.floor((_actorSearchGridX-wrap.left)/cw)+1));
+  let row=Math.max(1,Math.floor((_actorSearchGridY-wrap.top)/CELL_H)+1);
+  const node={type:'actor',class:'actor',col:col,colSpan:Math.min(COLS-col+1,6),row:row,rowSpan:1,visible:true,actorId:actorId,actorConfig:{}};
+  state.spec.layout.push(node);
+  state.selected=state.spec.layout.length-1;
+  renderCanvas();showToolbar();
+}
+
+// Actor search keyboard navigation
+document.getElementById('actor-search-input').addEventListener('input',function(e){
+  _actorSearchIdx=0;
+  renderActorList(e.target.value);
+});
+document.getElementById('actor-search-input').addEventListener('keydown',function(e){
+  const list=document.getElementById('actor-search-list');
+  const items=list.querySelectorAll('.as-item');
+  if(e.key==='ArrowDown'){e.preventDefault();_actorSearchIdx=Math.min(_actorSearchIdx+1,items.length-1);renderActorList(e.target.value);}
+  else if(e.key==='ArrowUp'){e.preventDefault();_actorSearchIdx=Math.max(_actorSearchIdx-1,0);renderActorList(e.target.value);}
+  else if(e.key==='Enter'){e.preventDefault();const sel=items[_actorSearchIdx];if(sel)selectActor(sel.dataset.actorId);}
+  else if(e.key==='Escape'){closeActorSearch();}
+});
+// Close on outside click
+document.addEventListener('click',function(e){
+  if(!e.target.closest('#actor-search')&&!e.target.closest('.ap-card')){closeActorSearch();}
+},{capture:true});
 
 window.showAddPickerCenter=function(){
   const wrap=document.getElementById('canvas-wrap').getBoundingClientRect();

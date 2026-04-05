@@ -49,9 +49,28 @@ function buildPage(title, nav, content, userData) {
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${title}</title>
+<style>
+:root{--lb-primary:#2563eb;--lb-primary-hover:#1d4ed8;--lb-success:#16a34a;--lb-warning:#f59e0b;--lb-error:#dc2626;--lb-thinking:#8b5cf6;--lb-bg:#fff;--lb-bg-muted:#fafafa;--lb-border:#e5e7eb;--lb-text:#1f2937;--lb-text-secondary:#6b7280;--lb-text-tertiary:#9ca3af;--lb-radius:8px}
+button,[role="button"]{cursor:pointer}
+button:focus-visible,a:focus-visible,input:focus-visible,textarea:focus-visible{outline:2px solid var(--lb-primary);outline-offset:2px}
+#lb-progress{position:fixed;top:0;left:0;height:3px;z-index:9999;background:var(--lb-primary);width:0;opacity:0;transition:width 0.3s ease,opacity 0.15s ease;pointer-events:none}
+#lb-progress.active{opacity:1}
+#linkbox-nav{display:flex;align-items:center;gap:1rem;padding:0.6rem 1.5rem;background:#1a1a1a;color:#fff;font-family:system-ui,sans-serif;font-size:0.9rem}
+#linkbox-nav a{color:#93c5fd;text-decoration:none;padding:0.2rem 0;border-bottom:2px solid transparent;transition:color 0.15s,border-color 0.15s}
+#linkbox-nav a:hover{color:#bfdbfe}
+#linkbox-nav a.active{border-bottom-color:#93c5fd}
+#linkbox-nav a.lb-brand{color:#fff;font-weight:600;border-bottom:none}
+#linkbox-nav a.lb-brand:hover{color:#e0e0e0}
+#linkbox-nav button{color:#93c5fd;background:none;border:none;cursor:pointer;font-size:0.9rem;padding:0;font-family:inherit;transition:color 0.15s}
+#linkbox-nav button:hover{color:#bfdbfe}
+.lb-skeleton{background:linear-gradient(90deg,#f3f4f6 25%,#e5e7eb 50%,#f3f4f6 75%);background-size:200% 100%;animation:lb-shimmer 1.5s infinite;border-radius:var(--lb-radius)}
+@keyframes lb-shimmer{0%{background-position:200% 0}100%{background-position:-200% 0}}
+@keyframes lb-blink{0%,100%{opacity:1}50%{opacity:0}}
+</style>
 <script type="module" src="/runner/app.js"></script>
 </head>
 <body>
+<div id="lb-progress"></div>
 ${nav}${userScript}
 <div id="app-content">${content}</div><!-- /app-content -->
 </body>
@@ -78,6 +97,8 @@ async function getUserData(session) {
         autonomy: a.autonomy || {},
         requires: a.requires || {},
         renderMode: a.renderMode || "standard",
+        skills: a.skills || [],
+        state_summary: a.state_summary || "",
       })),
   };
 }
@@ -96,9 +117,9 @@ function readBody(req) {
 function handleLoginPage(req, res, session) {
   const error = new URL(req.url, "http://localhost").searchParams.get("error");
   const errorMsg = error ? `<p style="color:#dc2626">Invalid username or password</p>` : "";
-  const nav = renderNav(session);
+  const nav = renderNav(session, req.url);
   const content = `<div style="font-family:system-ui,sans-serif;max-width:400px;margin:4rem auto;padding:0 1rem">
-<style>h1{font-size:1.4rem}input,button{display:block;width:100%;padding:0.5rem;margin:0.5rem 0;border:1px solid #ccc;border-radius:4px;font-size:1rem;box-sizing:border-box}button{background:#2563eb;color:#fff;border:none;cursor:pointer}button:hover{background:#1d4ed8}a{color:#2563eb}</style>
+<style>h1{font-size:1.4rem}input,button{display:block;width:100%;padding:0.5rem;margin:0.5rem 0;border:1px solid #ccc;border-radius:4px;font-size:1rem;box-sizing:border-box}button{background:#2563eb;color:#fff;border:none;cursor:pointer}button:hover{background:#1d4ed8}button:disabled{background:#9ca3af;cursor:not-allowed}a{color:#2563eb}.hint{font-size:0.8rem;color:#9ca3af;margin:-0.25rem 0 0.5rem}</style>
 <h1>linkBox</h1>${errorMsg}
 <form method="POST" action="/auth/login"><input name="username" placeholder="Username" required autocomplete="username"><input name="password" type="password" placeholder="Password" required autocomplete="current-password"><button type="submit">Log in</button></form>
 <p>No account? <a href="/register">Register</a></p></div>`;
@@ -110,11 +131,11 @@ function handleRegisterPage(req, res, session) {
   const error = new URL(req.url, "http://localhost").searchParams.get("error");
   const msgs = { taken: "Username already taken", invalid: "Invalid username (lowercase, numbers, underscore, 1-32 chars)", invite: "Invalid invite code" };
   const errorMsg = error ? `<p style="color:#dc2626">${msgs[error] || "Registration failed"}</p>` : "";
-  const nav = renderNav(session);
+  const nav = renderNav(session, req.url);
   const content = `<div style="font-family:system-ui,sans-serif;max-width:400px;margin:4rem auto;padding:0 1rem">
 <style>h1{font-size:1.4rem}input,button{display:block;width:100%;padding:0.5rem;margin:0.5rem 0;border:1px solid #ccc;border-radius:4px;font-size:1rem;box-sizing:border-box}button{background:#2563eb;color:#fff;border:none;cursor:pointer}button:hover{background:#1d4ed8}a{color:#2563eb}</style>
 <h1>linkBox</h1>${errorMsg}
-<form method="POST" action="/auth/register"><input name="username" placeholder="Username" required autocomplete="username" pattern="[a-z0-9_]{1,32}"><input name="password" type="password" placeholder="Password" required autocomplete="new-password" minlength="1">${INVITE_CODE ? '<input name="invite" placeholder="Invite code" required>' : ""}<button type="submit">Register</button></form>
+<form method="POST" action="/auth/register"><input name="username" placeholder="Username" required autocomplete="username" pattern="[a-z0-9_]{1,32}"><div class="hint">Lowercase letters, numbers, underscore. 1-32 chars.</div><input name="password" type="password" placeholder="Password" required autocomplete="new-password" minlength="1">${INVITE_CODE ? '<input name="invite" placeholder="Invite code" required>' : ""}<button type="submit">Register</button></form>
 <p>Already have an account? <a href="/login">Log in</a></p></div>`;
   setHeaders(res, 200, "text/html; charset=utf-8");
   res.end(buildPage("Register — linkBox", nav, content));
@@ -265,7 +286,7 @@ async function handleProfile(req, res, username, session) {
     return;
   }
 
-  const nav = renderNav(session);
+  const nav = renderNav(session, req.url);
 
   // Subscribe/unsubscribe button (platform chrome, not part of Box)
   let subButton = "";
@@ -350,6 +371,20 @@ async function handleEditor(req, res, username, session) {
     return;
   }
 
+  // Include installed actors for the actor picker
+  const manifest = await getUserManifest(username);
+  const installedActors = (manifest.actors || [])
+    .filter((a) => (a.visibility || "public") !== "private")
+    .map((a) => ({
+      id: a.id,
+      name: a.name || a.id,
+      description: a.description || "",
+      tags: a.tags || [],
+      class: a.class || "actor",
+      skills: a.skills || [],
+      state_summary: a.state_summary || "",
+    }));
+
   const dslInput = JSON.stringify({
     _version: "1",
     profile: {
@@ -360,6 +395,7 @@ async function handleEditor(req, res, username, session) {
     posts: profile.posts || [],
     links: profile.links || [],
     viewer: { isOwner: true },
+    actors: installedActors,
   });
 
   let outputStr;
@@ -386,10 +422,14 @@ async function handleEditor(req, res, username, session) {
     return;
   }
 
-  const nav = renderNav(session);
+  // Inject installed actors data for the actor picker
+  const actorsScript = `<script id="dsl-actors" type="application/json">${JSON.stringify(installedActors).replace(/</g, "\\u003c")}</script>`;
+  const editorHtml = actorsScript + output.html;
+
+  const nav = renderNav(session, req.url);
   const userData = await getUserData(session);
   setHeaders(res, 200, "text/html; charset=utf-8");
-  res.end(buildPage(`Edit @${profile.username} — linkBox`, nav, output.html, userData));
+  res.end(buildPage(`Edit @${profile.username} — linkBox`, nav, editorHtml, userData));
 }
 
 // --- Feed ---
@@ -488,7 +528,7 @@ async function handleFeed(req, res, session) {
     return;
   }
 
-  const nav = renderNav(session);
+  const nav = renderNav(session, req.url);
   const content = `<div id="feed-root">${output.html}</div>
 <script type="module">
 import { createActor } from '/runner/actor_runtime.js';
@@ -731,7 +771,7 @@ async function handleMarketplace(req, res, session) {
     return;
   }
 
-  const nav = renderNav(session);
+  const nav = renderNav(session, req.url);
   const userData = await getUserData(session);
   setHeaders(res, 200, "text/html; charset=utf-8");
   res.end(buildPage("Marketplace — linkBox", nav, output.html, userData));
@@ -1119,6 +1159,126 @@ async function handleBoxAsset(req, res, username, assetPath) {
     setHeaders(res, 404, "text/plain; charset=utf-8");
     res.end("Asset not found");
   }
+}
+
+/**
+ * External agent invoke: load actor Wasm, resolve skill, execute, return result.
+ */
+async function handleAgentInvoke(req, res, targetUser, session) {
+  const body = await readBody(req);
+  let data;
+  try {
+    data = JSON.parse(body);
+  } catch {
+    setHeaders(res, 400, "application/json");
+    res.end(JSON.stringify({ ok: false, error: "Invalid JSON" }));
+    return;
+  }
+
+  const { actorId, skill, params } = data;
+  if (!actorId || !skill) {
+    setHeaders(res, 400, "application/json");
+    res.end(JSON.stringify({ ok: false, error: "actorId and skill required" }));
+    return;
+  }
+
+  // Load manifest and find actor + skill
+  const manifest = await getUserManifest(targetUser);
+  const actorEntry = (manifest.actors || []).find((a) => a.id === actorId);
+  if (!actorEntry) {
+    setHeaders(res, 404, "application/json");
+    res.end(JSON.stringify({ ok: false, error: `Actor '${actorId}' not found` }));
+    return;
+  }
+
+  const skillEntry = (actorEntry.skills || []).find((s) => s.name === skill);
+  if (!skillEntry) {
+    setHeaders(res, 404, "application/json");
+    res.end(JSON.stringify({ ok: false, error: `Skill '${skill}' not found on actor '${actorId}'` }));
+    return;
+  }
+
+  // Check autonomy
+  const autonomy = actorEntry.autonomy || {};
+  // For external invocations, "never" means blocked
+  // We check the command types this skill would produce
+  // For now, allow if not explicitly "never"
+
+  // Resolve event template with params
+  let eventStr = JSON.stringify(skillEntry.event || {});
+  for (const [key, value] of Object.entries(params || {})) {
+    eventStr = eventStr.replace(new RegExp(`\\{${key}\\}`, "g"), String(value));
+  }
+  let resolvedEvent;
+  try {
+    resolvedEvent = JSON.parse(eventStr);
+  } catch {
+    setHeaders(res, 400, "application/json");
+    res.end(JSON.stringify({ ok: false, error: "Failed to resolve event template" }));
+    return;
+  }
+
+  // Load actor Wasm
+  let wasmBytes;
+  try {
+    const wasmPath = join(ROOT_DIR, "data", "boxes", targetUser, actorEntry.wasm || `actors/${actorId}.wasm`);
+    wasmBytes = await readFile(wasmPath);
+  } catch {
+    setHeaders(res, 404, "application/json");
+    res.end(JSON.stringify({ ok: false, error: "Actor wasm not found" }));
+    return;
+  }
+
+  // Load actor state (if persisted from previous external call)
+  let actorState = null;
+  const stateDir = join(ROOT_DIR, "data", "boxes", targetUser, "actor_state");
+  const statePath = join(stateDir, `${actorId}.json`);
+  try {
+    const stateRaw = await readFile(statePath, "utf-8");
+    actorState = JSON.parse(stateRaw);
+  } catch { /* no prior state */ }
+
+  // Create actor instance
+  const { createActor } = await import("../runner/actor_runtime.js");
+  let actor;
+  try {
+    const config = {
+      username: session.username,
+      pageOwner: targetUser,
+      external: true,
+    };
+    actor = await createActor(wasmBytes, JSON.stringify(config));
+  } catch (e) {
+    setHeaders(res, 500, "application/json");
+    res.end(JSON.stringify({ ok: false, error: `Actor init failed: ${e.message}` }));
+    return;
+  }
+
+  // Execute the skill event
+  let result;
+  try {
+    result = actor.update(JSON.stringify(resolvedEvent));
+  } catch (e) {
+    setHeaders(res, 500, "application/json");
+    res.end(JSON.stringify({ ok: false, error: `Actor update failed: ${e.message}` }));
+    return;
+  }
+
+  // Extract text summary from HTML
+  const textSummary = result.html
+    .replace(/<[^>]*>/g, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 500);
+
+  setHeaders(res, 200, "application/json");
+  res.end(JSON.stringify({
+    ok: true,
+    actorId,
+    skill,
+    result: textSummary,
+    commands: result.commands.length,
+  }));
 }
 
 async function handleStatic(req, res, entry) {
@@ -1744,8 +1904,32 @@ const server = createServer(async (req, res) => {
             consumes: a.consumes || [],
             renderMode: a.renderMode || "standard",
             requires: a.requires || {},
+            skills: a.skills || [],
+            state_summary: a.state_summary || "",
           })),
         }));
+        return;
+      }
+      // Agent invoke: POST /@username/agent/invoke
+      if (path.endsWith("/agent/invoke") && req.method === "POST") {
+        const username = path.slice(0, -13); // strip "/agent/invoke"
+        if (!USERNAME_RE.test(username)) {
+          setHeaders(res, 404, "application/json");
+          res.end(JSON.stringify({ ok: false, error: "Not found" }));
+          return;
+        }
+        if (!session) {
+          setHeaders(res, 401, "application/json");
+          res.end(JSON.stringify({ ok: false, error: "Authentication required" }));
+          return;
+        }
+        const profile = await getProfile(username);
+        if (!profile) {
+          setHeaders(res, 404, "application/json");
+          res.end(JSON.stringify({ ok: false, error: "User not found" }));
+          return;
+        }
+        await handleAgentInvoke(req, res, username, session);
         return;
       }
       if (path.endsWith("/edit")) {

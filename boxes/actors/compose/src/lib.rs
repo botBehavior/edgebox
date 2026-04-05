@@ -114,8 +114,15 @@ pub fn actor_render(state: &State) -> ActorOutput {
         // Content textarea
         let content_escaped = escape_html(&state.content);
         html.push_str(&format!(
-            "<textarea data-actor-input=\"content\" placeholder=\"What's on your mind?\" maxlength=\"5000\" rows=\"3\" style=\"display:block;width:100%;padding:0.5rem;margin-bottom:0.5rem;border:1px solid #ccc;border-radius:4px;font-size:1rem;font-family:inherit;resize:vertical;box-sizing:border-box\">{}</textarea>",
+            "<textarea data-actor-input=\"content\" placeholder=\"What's on your mind?\" maxlength=\"5000\" rows=\"3\" style=\"display:block;width:100%;padding:0.5rem;margin-bottom:0.25rem;border:1px solid #ccc;border-radius:4px;font-size:1rem;font-family:inherit;resize:vertical;box-sizing:border-box\">{}</textarea>",
             content_escaped
+        ));
+        // Character counter
+        let char_count = state.content.len();
+        let counter_color = if char_count > 4500 { "#dc2626" } else if char_count > 4000 { "#f59e0b" } else { "#9ca3af" };
+        html.push_str(&format!(
+            "<div style=\"text-align:right;font-size:0.7rem;color:{};margin-bottom:0.5rem\">{} / 5000</div>",
+            counter_color, char_count
         ));
 
         // Submit row

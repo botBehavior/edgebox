@@ -42,6 +42,7 @@ struct State {
     is_owner: bool,
     context_dirty: bool,   // true when context changed and needs broadcast
     max_entries: usize,
+    show_detail: bool,
 }
 
 const MAX_ENTRIES: usize = 15;
@@ -58,6 +59,7 @@ fn actor_init(config: serde_json::Value) -> State {
         is_owner,
         context_dirty: false,
         max_entries: MAX_ENTRIES,
+        show_detail: false,
     }
 }
 
@@ -88,6 +90,9 @@ fn actor_update(mut state: State, event: serde_json::Value) -> State {
                 "clear-events" => {
                     state.entries.retain(|e| e.source == "user");
                     state.context_dirty = true;
+                }
+                "toggle-detail" => {
+                    state.show_detail = !state.show_detail;
                 }
                 _ => {}
             }
@@ -176,11 +181,17 @@ fn actor_render(state: &State) -> ActorOutput {
     // Header
     html.push_str("<div style=\"padding:0.5rem 0.75rem;background:#fafafa;border-bottom:1px solid #e5e7eb;display:flex;align-items:center;justify-content:space-between\">");
     html.push_str("<span style=\"font-weight:600;font-size:0.8rem\">Context</span>");
+    html.push_str("<div style=\"display:flex;align-items:center;gap:0.4rem\">");
     html.push_str(&format!(
         "<span style=\"font-size:0.7rem;color:#9ca3af\">{} entries</span>",
         state.entries.len()
     ));
-    html.push_str("</div>");
+    let detail_label = if state.show_detail { "Simple" } else { "Detail" };
+    html.push_str(&format!(
+        "<button data-actor-event='{{\"type\":\"click\",\"target\":\"toggle-detail\"}}' style=\"padding:0.15rem 0.4rem;border:1px solid #d1d5db;border-radius:4px;background:transparent;font-size:0.65rem;cursor:pointer;color:#9ca3af\">{}</button>",
+        detail_label
+    ));
+    html.push_str("</div></div>");
 
     // Body
     html.push_str("<div style=\"padding:0.5rem 0.75rem;max-height:180px;overflow-y:auto\">");
@@ -194,8 +205,8 @@ fn actor_render(state: &State) -> ActorOutput {
     ));
     html.push_str("</div>");
 
-    // Event entries (compact)
-    if !state.entries.is_empty() {
+    // Event entries (only in detail mode)
+    if state.show_detail && !state.entries.is_empty() {
         html.push_str("<div style=\"font-size:0.7rem;color:#6b7280;margin-bottom:0.25rem\">Captured events</div>");
         let start = if state.entries.len() > 8 { state.entries.len() - 8 } else { 0 };
         for entry in &state.entries[start..] {
@@ -218,7 +229,7 @@ fn actor_render(state: &State) -> ActorOutput {
 
     // Action buttons
     html.push_str("<div style=\"display:flex;gap:0.5rem;margin-top:0.35rem;justify-content:flex-end\">");
-    if !state.entries.is_empty() {
+    if state.show_detail && !state.entries.is_empty() {
         html.push_str("<button data-actor-event='{\"type\":\"click\",\"target\":\"clear-events\"}' style=\"border:none;background:none;color:#9ca3af;font-size:0.65rem;cursor:pointer;text-decoration:underline\">clear events</button>");
     }
     if !state.entries.is_empty() || !state.user_context.is_empty() {

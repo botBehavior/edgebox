@@ -46,16 +46,32 @@ window.addEventListener("popstate", () => {
 /**
  * Navigate to a new URL without full page reload.
  */
+function showProgress(pct) {
+  const bar = document.getElementById("lb-progress");
+  if (!bar) return;
+  bar.classList.add("active");
+  bar.style.width = pct + "%";
+}
+function hideProgress() {
+  const bar = document.getElementById("lb-progress");
+  if (!bar) return;
+  bar.style.width = "100%";
+  setTimeout(() => { bar.classList.remove("active"); bar.style.width = "0"; }, 300);
+}
+
 async function navigateTo(url, { pushState = true } = {}) {
   // 1. Cleanup current page
+  showProgress(15);
   await cleanupCurrentPage();
 
   // 2. Fetch new page HTML
   let resp;
   try {
     resp = await fetch(url);
+    showProgress(60);
   } catch (err) {
     // Network error — fall back to full navigation
+    hideProgress();
     location.href = url;
     return;
   }
@@ -66,16 +82,19 @@ async function navigateTo(url, { pushState = true } = {}) {
   // 4. If not HTML, fall back to full navigation
   const contentType = resp.headers.get("content-type") || "";
   if (!contentType.includes("text/html")) {
+    hideProgress();
     location.href = url;
     return;
   }
 
   const html = await resp.text();
+  showProgress(80);
 
   // 5. Extract #app-content from response
   const content = extractAppContent(html);
   if (content === null) {
     // No #app-content found — full page (login redirect, etc.)
+    hideProgress();
     location.href = url;
     return;
   }
@@ -109,6 +128,9 @@ async function navigateTo(url, { pushState = true } = {}) {
 
   // 12. Initialize page
   await initCurrentPage();
+
+  // 13. Complete loading bar
+  hideProgress();
 }
 
 /**
@@ -215,6 +237,27 @@ async function initCurrentPage() {
       } catch {}
     }
   }, 500);
+
+  // Humanize timestamps on feed pages
+  humanizeTimestamps();
+}
+
+function humanizeTimestamps() {
+  const now = Date.now();
+  document.querySelectorAll(".post-meta").forEach((el) => {
+    el.innerHTML = el.innerHTML.replace(
+      /(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z?)/g,
+      (match) => {
+        const diff = now - new Date(match).getTime();
+        if (isNaN(diff) || diff < 0) return match;
+        if (diff < 60000) return "just now";
+        if (diff < 3600000) return Math.floor(diff / 60000) + "m ago";
+        if (diff < 86400000) return Math.floor(diff / 3600000) + "h ago";
+        if (diff < 604800000) return Math.floor(diff / 86400000) + "d ago";
+        return match.slice(0, 10);
+      }
+    );
+  });
 }
 
 // --- Presence Service ---
