@@ -2,7 +2,7 @@ import { readFile, writeFile, mkdir, readdir, stat, access } from "node:fs/promi
 import { resolve } from "node:path";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
-import { resolveIdentity, getRecord as fetchRecord } from "./atproto/client.js";
+import { resolveIdentity, resolveDidDocument, pdsUrlFromDidDoc, getRecord as fetchRecord } from "./atproto/client.js";
 import {
   getProfileView,
   getDidForHandle,
@@ -12,6 +12,7 @@ import {
 } from "./appview/cache.js";
 import { getBoxForIdentifier } from "./appview/boxes.js";
 import { getLayoutForIdentifier } from "./appview/layout.js";
+import { liveProfilePostsForDid } from "./appview/live.js";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 
@@ -72,14 +73,30 @@ async function fetchProfileFromAtproto(handle) {
     if (!view) return null;
   }
 
-  // Keep legacy posts reading from disk until Phase 13E moves matter to records.
+  // Posts: union of com.linkbox.matter.post + app.bsky.feed.post from the
+  // user's PDS (live XRPC, no cache needed). If pdsUrl wasn't already
+  // resolved (profile view was a cache hit), resolve it directly via the
+  // DID doc — we already have the DID, no need to re-hit DNS.
+  if (!pdsUrl) {
+    const doc = await resolveDidDocument(did);
+    pdsUrl = doc ? pdsUrlFromDidDoc(doc) : null;
+  }
   let posts = [];
-  try {
-    const legacy = await readFile(join(dataDir(), "profiles", `${handle}.json`), "utf-8");
-    const parsed = JSON.parse(legacy);
-    posts = parsed.posts || [];
-  } catch {
-    // no legacy posts; leave empty
+  if (pdsUrl) {
+    try {
+      posts = await liveProfilePostsForDid(pdsUrl, did, { limit: 20 });
+    } catch {
+      posts = [];
+    }
+  }
+  if (posts.length === 0) {
+    try {
+      const legacy = await readFile(join(dataDir(), "profiles", `${handle}.json`), "utf-8");
+      const parsed = JSON.parse(legacy);
+      posts = parsed.posts || [];
+    } catch {
+      // no legacy posts; leave empty
+    }
   }
 
   return {

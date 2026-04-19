@@ -9,6 +9,7 @@ import { putRecord as cachePutRecord, listRecordsForDid, getDidForHandle } from 
 import { getLayoutForDid } from "./appview/layout.js";
 import { createCompileQueue } from "./appview/compile_queue.js";
 import { buildAtprotoFeed } from "./appview/feed.js";
+import { liveFeedForViewer } from "./appview/live.js";
 import { buildMarketplaceCatalog } from "./appview/marketplace.js";
 import { checkAgentCanInvoke } from "./appview/permissions.js";
 import { resolveHandle } from "./atproto/client.js";
@@ -533,9 +534,24 @@ async function handleFeed(req, res, session) {
   let subscriptionList;
   if (session) {
     if (session.did) {
-      const atFeed = await buildAtprotoFeed(session.did);
-      feedPosts = atFeed.posts;
-      subscriptionList = atFeed.follows;
+      // Prefer firehose-indexed cache; fall back to live XRPC when the cache
+      // is cold (Jetstream disabled, new deployment, etc.).
+      const cached = await buildAtprotoFeed(session.did);
+      if (cached.posts.length > 0 || cached.follows.length > 0) {
+        feedPosts = cached.posts;
+        subscriptionList = cached.follows;
+      } else if (session.pdsUrl) {
+        const live = await liveFeedForViewer({
+          viewerDid: session.did,
+          viewerPdsUrl: session.pdsUrl,
+          limit: 50,
+        });
+        feedPosts = live.posts;
+        subscriptionList = live.follows;
+      } else {
+        feedPosts = [];
+        subscriptionList = [];
+      }
     } else {
       feedPosts = await getAggregatedFeed(session.handle);
       subscriptionList = await getSubscriptions(session.handle);
@@ -1505,8 +1521,19 @@ const server = createServer(async (req, res) => {
       let posts;
       if (session) {
         if (session.did) {
-          const atFeed = await buildAtprotoFeed(session.did);
-          posts = atFeed.posts;
+          const cached = await buildAtprotoFeed(session.did);
+          if (cached.posts.length > 0) {
+            posts = cached.posts;
+          } else if (session.pdsUrl) {
+            const live = await liveFeedForViewer({
+              viewerDid: session.did,
+              viewerPdsUrl: session.pdsUrl,
+              limit: 50,
+            });
+            posts = live.posts;
+          } else {
+            posts = [];
+          }
         } else {
           posts = await getAggregatedFeed(session.handle);
         }
