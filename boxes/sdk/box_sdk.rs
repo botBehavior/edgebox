@@ -24,12 +24,75 @@ pub struct Profile {
     pub avatar_url: Option<String>,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct Post {
+    #[serde(default)]
     pub title: String,
+    #[serde(default)]
     pub content: String,
+    #[serde(default)]
     pub created_at: String,
+    // Additive v1 extensions — optional fields carrying rich structure
+    // normalized from atproto. Old Boxes compiled before these existed
+    // simply ignore them; new codegen uses them to render richer HTML.
+    #[serde(default)]
+    pub facets: Vec<Facet>,
+    #[serde(default)]
+    pub embeds: Vec<Embed>,
+    #[serde(default)]
+    pub author: Option<AuthorRef>,
+}
+
+#[derive(Deserialize, Default, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct Facet {
+    #[serde(default)]
+    pub byte_start: usize,
+    #[serde(default)]
+    pub byte_end: usize,
+    #[serde(rename = "type", default)]
+    pub facet_type: String, // "link" | "mention" | "tag"
+    #[serde(default)]
+    pub uri: Option<String>,
+    #[serde(default)]
+    pub did: Option<String>,
+    #[serde(default)]
+    pub tag: Option<String>,
+    #[serde(default)]
+    pub handle: Option<String>,
+}
+
+#[derive(Deserialize, Default, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct Embed {
+    #[serde(rename = "type", default)]
+    pub embed_type: String, // "image" | "external" | "quote"
+    #[serde(default)]
+    pub url: Option<String>,
+    #[serde(default)]
+    pub alt: Option<String>,
+    #[serde(default)]
+    pub title: Option<String>,
+    #[serde(default)]
+    pub description: Option<String>,
+    #[serde(default)]
+    pub uri: Option<String>, // for quote
+    #[serde(default)]
+    pub cid: Option<String>,
+}
+
+#[derive(Deserialize, Default, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct AuthorRef {
+    #[serde(default)]
+    pub did: Option<String>,
+    #[serde(default)]
+    pub handle: Option<String>,
+    #[serde(default)]
+    pub display_name: Option<String>,
+    #[serde(default)]
+    pub avatar_url: Option<String>,
 }
 
 #[derive(Deserialize)]

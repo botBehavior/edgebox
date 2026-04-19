@@ -2,8 +2,11 @@
 mod sdk;
 #[path = "../../../sdk/escape.rs"]
 mod escape;
+#[path = "../../../sdk/rich.rs"]
+mod rich;
 
 use escape::{escape_html, sanitize_url};
+use rich::{render_post_content, render_embed};
 use sdk::Input;
 
 fn render_page(input: Input) -> String {
@@ -28,14 +31,61 @@ fn render_page(input: Input) -> String {
     html.push_str(&format!("<p>{}</p>", escape_html(&input.profile.bio)));
     html.push_str("</header>");
 
-    // Posts
+    // Posts — rich rendering: author chip, faceted content, embeds.
     if !input.posts.is_empty() {
-        html.push_str("<section>");
+        html.push_str("<section class=\"lb-posts\">");
         for post in &input.posts {
-            html.push_str("<article>");
-            html.push_str(&format!("<h2>{}</h2>", escape_html(&post.title)));
-            html.push_str(&format!("<p>{}</p>", escape_html(&post.content)));
-            html.push_str(&format!("<time>{}</time>", escape_html(&post.created_at)));
+            html.push_str("<article class=\"lb-post\">");
+            if let Some(author) = &post.author {
+                html.push_str("<header class=\"lb-post-author\">");
+                if let Some(avatar) = author.avatar_url.as_deref() {
+                    if !avatar.is_empty() {
+                        html.push_str(&format!(
+                            "<img class=\"lb-avatar\" src=\"{}\" alt=\"\">",
+                            sanitize_url(avatar),
+                        ));
+                    }
+                }
+                let display = author
+                    .display_name
+                    .as_deref()
+                    .unwrap_or_else(|| author.handle.as_deref().unwrap_or(""));
+                if !display.is_empty() {
+                    html.push_str(&format!(
+                        "<span class=\"lb-name\">{}</span>",
+                        escape_html(display),
+                    ));
+                }
+                if let Some(handle) = author.handle.as_deref() {
+                    if !handle.is_empty() {
+                        html.push_str(&format!(
+                            " <span class=\"lb-handle\">@{}</span>",
+                            escape_html(handle),
+                        ));
+                    }
+                }
+                html.push_str("</header>");
+            }
+            if !post.title.is_empty() {
+                html.push_str(&format!(
+                    "<h2 class=\"lb-post-title\">{}</h2>",
+                    escape_html(&post.title),
+                ));
+            }
+            if !post.content.is_empty() {
+                html.push_str("<p class=\"lb-post-content\">");
+                html.push_str(&render_post_content(&post.content, &post.facets));
+                html.push_str("</p>");
+            }
+            for embed in &post.embeds {
+                html.push_str(&render_embed(embed));
+            }
+            if !post.created_at.is_empty() {
+                html.push_str(&format!(
+                    "<time class=\"lb-post-time\">{}</time>",
+                    escape_html(&post.created_at),
+                ));
+            }
             html.push_str("</article>");
         }
         html.push_str("</section>");

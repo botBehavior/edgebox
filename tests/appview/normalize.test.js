@@ -1,0 +1,135 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {
+  normalizeBlueskyPost,
+  normalizeLinkboxPost,
+} from "../../server/appview/normalize.js";
+
+const CREATED = "2026-04-10T00:00:00Z";
+
+test("normalizeBlueskyPost: plain text becomes content", () => {
+  const p = normalizeBlueskyPost({
+    $type: "app.bsky.feed.post",
+    text: "hello world",
+    createdAt: CREATED,
+  });
+  assert.equal(p.content, "hello world");
+  assert.equal(p.createdAt, CREATED);
+  assert.deepEqual(p.facets, []);
+  assert.deepEqual(p.embeds, []);
+});
+
+test("normalizeBlueskyPost: link facet is flattened", () => {
+  const p = normalizeBlueskyPost({
+    text: "check out example",
+    createdAt: CREATED,
+    facets: [{
+      index: { byteStart: 10, byteEnd: 17 },
+      features: [{ $type: "app.bsky.richtext.facet#link", uri: "https://example.com" }],
+    }],
+  });
+  assert.equal(p.facets.length, 1);
+  assert.equal(p.facets[0].type, "link");
+  assert.equal(p.facets[0].byteStart, 10);
+  assert.equal(p.facets[0].byteEnd, 17);
+  assert.equal(p.facets[0].uri, "https://example.com");
+});
+
+test("normalizeBlueskyPost: mention facet carries did", () => {
+  const p = normalizeBlueskyPost({
+    text: "hi @alice.test",
+    createdAt: CREATED,
+    facets: [{
+      index: { byteStart: 3, byteEnd: 14 },
+      features: [{ $type: "app.bsky.richtext.facet#mention", did: "did:plc:alice" }],
+    }],
+  });
+  assert.equal(p.facets[0].type, "mention");
+  assert.equal(p.facets[0].did, "did:plc:alice");
+});
+
+test("normalizeBlueskyPost: tag facet carries tag", () => {
+  const p = normalizeBlueskyPost({
+    text: "about #linkbox today",
+    createdAt: CREATED,
+    facets: [{
+      index: { byteStart: 6, byteEnd: 14 },
+      features: [{ $type: "app.bsky.richtext.facet#tag", tag: "linkbox" }],
+    }],
+  });
+  assert.equal(p.facets[0].type, "tag");
+  assert.equal(p.facets[0].tag, "linkbox");
+});
+
+test("normalizeBlueskyPost: image embed is unpacked", () => {
+  const p = normalizeBlueskyPost({
+    text: "look at this",
+    createdAt: CREATED,
+    embed: {
+      $type: "app.bsky.embed.images",
+      images: [
+        { alt: "a cat",  image: { ref: { $link: "bafy1" }, mimeType: "image/jpeg" }},
+        { alt: "a dog",  image: { ref: { $link: "bafy2" }, mimeType: "image/png" }},
+      ],
+    },
+  }, { pdsUrl: "https://pds.example", authorDid: "did:plc:me" });
+  assert.equal(p.embeds.length, 2);
+  assert.equal(p.embeds[0].type, "image");
+  assert.equal(p.embeds[0].alt, "a cat");
+  assert.ok(p.embeds[0].url.includes("bafy1"));
+  assert.ok(p.embeds[0].url.includes("did:plc:me") || p.embeds[0].url.includes("pds.example"));
+});
+
+test("normalizeBlueskyPost: external embed (link card) flattens", () => {
+  const p = normalizeBlueskyPost({
+    text: "read this",
+    createdAt: CREATED,
+    embed: {
+      $type: "app.bsky.embed.external",
+      external: {
+        uri: "https://example.com/article",
+        title: "Important Article",
+        description: "Something worth reading",
+      },
+    },
+  });
+  assert.equal(p.embeds.length, 1);
+  assert.equal(p.embeds[0].type, "external");
+  assert.equal(p.embeds[0].url, "https://example.com/article");
+  assert.equal(p.embeds[0].title, "Important Article");
+});
+
+test("normalizeBlueskyPost: accepts optional author info", () => {
+  const p = normalizeBlueskyPost(
+    { text: "hi", createdAt: CREATED },
+    { author: { did: "did:plc:bob", handle: "bob.test", displayName: "Bob" } },
+  );
+  assert.equal(p.author.handle, "bob.test");
+  assert.equal(p.author.displayName, "Bob");
+});
+
+test("normalizeBlueskyPost: ignores unknown facet feature types", () => {
+  const p = normalizeBlueskyPost({
+    text: "hi",
+    createdAt: CREATED,
+    facets: [{
+      index: { byteStart: 0, byteEnd: 2 },
+      features: [{ $type: "app.bsky.richtext.facet#unknown" }],
+    }],
+  });
+  assert.deepEqual(p.facets, []);
+});
+
+test("normalizeLinkboxPost: passes through structured fields", () => {
+  const p = normalizeLinkboxPost({
+    $type: "com.linkbox.matter.post",
+    title: "My Post",
+    content: "The body",
+    createdAt: CREATED,
+    tags: ["foo", "bar"],
+  });
+  assert.equal(p.title, "My Post");
+  assert.equal(p.content, "The body");
+  assert.deepEqual(p.facets, []);
+  assert.deepEqual(p.embeds, []);
+});

@@ -6,8 +6,12 @@
 mod sdk;
 #[path = "../../../boxes/sdk/escape.rs"]
 mod escape;
+#[path = "../../../boxes/sdk/rich.rs"]
+mod rich;
 
 use escape::{escape_html, sanitize_url};
+use rich::{render_post_content, render_embed};
+use sdk::{Facet, Embed};
 use serde::Deserialize;
 
 #[derive(Deserialize)]
@@ -21,10 +25,15 @@ struct FeedData {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct FeedPost {
+    #[serde(default)]
     title: String,
+    #[serde(default)]
     content: String,
+    #[serde(default)]
     created_at: String,
+    #[serde(default)]
     username: String,
+    #[serde(default)]
     display_name: String,
     #[serde(default)]
     post_type: Option<String>,
@@ -34,6 +43,13 @@ struct FeedPost {
     src: Option<String>,
     #[serde(default)]
     art_url: Option<String>,
+    // Rich content: facets (link/mention/tag spans) + embeds (images, cards, quotes).
+    // Populated by the AppView normalizer from atproto records; legacy plain-text
+    // posts just leave them empty and render as plain.
+    #[serde(default)]
+    facets: Vec<Facet>,
+    #[serde(default)]
+    embeds: Vec<Embed>,
 }
 
 fn render_page(input: sdk::Input) -> String {
@@ -129,9 +145,18 @@ h1{font-size:1.4rem;margin-bottom:1.5rem}
                 html.push_str("<div class=\"progress-fill\" style=\"height:100%;width:0%;background:#2563eb;transition:width 0.3s\"></div>");
                 html.push_str("</div></div>");
             } else {
-                // Regular text post
-                html.push_str(&format!("<h3>{}</h3>", escape_html(&post.title)));
-                html.push_str(&format!("<p>{}</p>", escape_html(&post.content)));
+                // Regular text post — render facets + embeds when present.
+                if !post.title.is_empty() {
+                    html.push_str(&format!("<h3>{}</h3>", escape_html(&post.title)));
+                }
+                if !post.content.is_empty() {
+                    html.push_str("<p>");
+                    html.push_str(&render_post_content(&post.content, &post.facets));
+                    html.push_str("</p>");
+                }
+                for embed in &post.embeds {
+                    html.push_str(&render_embed(embed));
+                }
             }
             html.push_str("<div class=\"post-meta\">");
             html.push_str(&format!("by <a href=\"/@{}\">@{}</a>",
