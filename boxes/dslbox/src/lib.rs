@@ -17,6 +17,7 @@ struct LayoutNode {
     node_type: String,
     class: Option<String>,
     limit: Option<usize>,
+    max_height: Option<String>,
     visible: Option<bool>,
     col: Option<u32>,
     col_span: Option<u32>,
@@ -62,7 +63,7 @@ fn render_page(input: sdk::Input) -> String {
         Err(_) => {
             let layout: Vec<LayoutNode> = serde_json::from_str(&input.profile.bio).unwrap_or_else(|_| {
                 vec![
-                    LayoutNode { node_type: "text".into(), class: Some("view".into()), limit: None, visible: Some(true), col: None, col_span: None, row: None, row_span: None, src: None, content: Some("Welcome".into()), font_size: Some("2rem".into()), color: None, text_align: Some("center".into()), font_weight: Some("bold".into()), font_style: None, url: None, label: None, image_url: None, title: None, artist: None, art_url: None, actor_id: None, actor_config: None, style: None },
+                    LayoutNode { node_type: "text".into(), class: Some("view".into()), limit: None, max_height: None, visible: Some(true), col: None, col_span: None, row: None, row_span: None, src: None, content: Some("Welcome".into()), font_size: Some("2rem".into()), color: None, text_align: Some("center".into()), font_weight: Some("bold".into()), font_style: None, url: None, label: None, image_url: None, title: None, artist: None, art_url: None, actor_id: None, actor_config: None, style: None },
                 ]
             });
             LayoutSpec { box_type: "personal".into(), grid: Some(GridConfig { columns: Some(12), gap: Some("1rem".into()) }), theme: None, layout }
@@ -165,12 +166,14 @@ body{font-family:system-ui,sans-serif;color:#1a1a1a;background:#f0f0f5;overflow-
 .ft-color{width:24px;height:24px;border:1px solid #ddd;border-radius:4px;cursor:pointer;padding:0}
 
 /* Add Picker */
-#add-picker{position:absolute;z-index:50;background:#fff;border:1px solid #e0e0e0;border-radius:12px;box-shadow:0 8px 24px rgba(0,0,0,0.18);padding:12px;display:none}
-#add-picker.active{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
-.ap-card{display:flex;flex-direction:column;align-items:center;gap:4px;padding:12px 8px;border-radius:8px;cursor:pointer;transition:background 0.15s;min-width:72px}
+#add-picker{position:absolute;z-index:50;background:#fff;border:1px solid #e0e0e0;border-radius:12px;box-shadow:0 8px 24px rgba(0,0,0,0.18);padding:10px 12px;display:none;min-width:260px}
+#add-picker.active{display:block}
+.ap-group-label{font-size:0.7rem;font-weight:600;letter-spacing:0.04em;text-transform:uppercase;color:#999;padding:6px 2px 4px 2px}
+.ap-group{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin-bottom:4px}
+.ap-card{display:flex;flex-direction:column;align-items:center;gap:4px;padding:10px 6px;border-radius:8px;cursor:pointer;transition:background 0.15s;min-width:56px}
 .ap-card:hover{background:#f0f0ff}
-.ap-icon{font-size:1.4rem;width:36px;height:36px;display:flex;align-items:center;justify-content:center;background:#f5f5f5;border-radius:8px}
-.ap-label{font-size:0.7rem;font-weight:500;color:#666}
+.ap-icon{font-size:1.2rem;width:32px;height:32px;display:flex;align-items:center;justify-content:center;background:#f5f5f5;border-radius:8px}
+.ap-label{font-size:0.7rem;font-weight:500;color:#666;text-align:center}
 
 /* Status */
 #status{padding:0.5rem 1rem;font-size:0.85rem;min-height:1.5em;text-align:center}
@@ -552,7 +555,8 @@ function showToolbar(){
     t2+='<div class="ft-row"><label>Config</label><input class="ft-input" style="flex:1" value="'+JSON.stringify(n.actorConfig||{}).replace(/"/g,'&quot;')+'" onchange="try{setProp('+si+',\'actorConfig\',JSON.parse(this.value))}catch(e){}"></div>';
   }
   if(n.type==='posts'){
-    t2+='<div class="ft-row"><label>Limit</label><input class="ft-input" type="number" min="1" max="100" value="'+(n.limit||'')+'" placeholder="All" onchange="setProp('+si+',\'limit\',this.value?+this.value:undefined)" style="width:60px"></div>';
+    t2+='<div class="ft-row"><label>Limit</label><input class="ft-input" type="number" min="1" max="100" value="'+(n.limit||'')+'" placeholder="All" onchange="setProp('+si+',\'limit\',this.value?+this.value:undefined)" style="width:60px" title="Max number of posts to render; blank = all">';
+    t2+='<label>Max height</label><input class="ft-input" value="'+(n.maxHeight||'').replace(/"/g,'&quot;')+'" placeholder="e.g. 400px" onchange="setProp('+si+',\'maxHeight\',this.value||undefined)" style="width:90px" title="If set, posts scroll inside this height"></div>';
   }
 
   // Style controls (all types)
@@ -590,15 +594,28 @@ function hideToolbar(){
 function showAddPicker(x,y){
   const ap=document.getElementById('add-picker');
   const wrap=document.getElementById('canvas-wrap').getBoundingClientRect();
-  const types=[
-    {type:'text',icon:'Aa',label:'Text'},
-    {type:'image',icon:'&#128247;',label:'Image'},
-    {type:'posts',icon:'&#128196;',label:'Posts'},
-    {type:'link',icon:'&#128279;',label:'Link'},
-    {type:'music',icon:'&#127925;',label:'Music',value:'music'},
-    {type:'actor',icon:'&#9881;',label:'Actor',value:'actor'}
+  // Picker is grouped by category so users see related Views together.
+  // Mirrors how the Actor picker is already separated from the View picker.
+  const categories=[
+    {label:'Content',items:[
+      {type:'posts',icon:'&#128196;',label:'Posts'},
+      {type:'text', icon:'Aa',       label:'Text'},
+      {type:'image',icon:'&#128247;',label:'Image'},
+      {type:'music',icon:'&#127925;',label:'Music'},
+    ]},
+    {label:'Profile',items:[
+      {type:'link', icon:'&#128279;',label:'Link'},
+    ]},
+    {label:'Interactive',items:[
+      {type:'actor',icon:'&#9881;',  label:'Actor'},
+    ]},
   ];
-  ap.innerHTML=types.map(t=>'<div class="ap-card" data-add-type="'+t.type+'"><div class="ap-icon">'+t.icon+'</div><div class="ap-label">'+t.label+'</div></div>').join('');
+  ap.innerHTML=categories.map(cat=>
+    '<div class="ap-group-label">'+cat.label+'</div>'+
+    '<div class="ap-group">'+cat.items.map(t=>
+      '<div class="ap-card" data-add-type="'+t.type+'"><div class="ap-icon">'+t.icon+'</div><div class="ap-label">'+t.label+'</div></div>'
+    ).join('')+'</div>'
+  ).join('');
   ap.classList.add('active');
   ap.style.position='fixed';
   let apLeft=x-120;
@@ -724,13 +741,25 @@ document.addEventListener('click',function(e){
   }
 },{capture:true});
 
+// Natural size per View type on drop. colSpan snaps to available width;
+// rowSpan is the authored default. Users resize from there.
+const VIEW_DEFAULTS={
+  text:    {colSpan:12, rowSpan:1},
+  image:   {colSpan:6,  rowSpan:2},
+  posts:   {colSpan:12, rowSpan:4},
+  link:    {colSpan:6,  rowSpan:1},
+  music:   {colSpan:12, rowSpan:1},
+  actor:   {colSpan:6,  rowSpan:1},
+};
 function addViewAt(type,x,y){
   const wrap=document.getElementById('canvas-wrap').getBoundingClientRect();
   const cw=cellW();
   let col=Math.max(1,Math.min(COLS,Math.floor((x-wrap.left)/cw)+1));
   let row=Math.max(1,Math.floor((y-wrap.top)/CELL_H)+1);
   snapshot();
-  const node={type:type,class:'view',col:col,colSpan:Math.min(COLS-col+1,6),row:row,rowSpan:1,visible:true};
+  const d=VIEW_DEFAULTS[type]||{colSpan:6,rowSpan:1};
+  const colSpan=Math.min(COLS-col+1,d.colSpan);
+  const node={type:type,class:'view',col:col,colSpan:colSpan,row:row,rowSpan:d.rowSpan,visible:true};
   if(type==='image')node.src='';
   if(type==='text')node.content='';
   if(type==='link'){node.url='';node.label='';node.imageUrl='';}
