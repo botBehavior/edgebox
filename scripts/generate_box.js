@@ -78,10 +78,15 @@ const FRAGMENTS = {
       : "&input.posts";
     // Rich rendering: author chip, content with facet spans (links/mentions/tags),
     // embeds (images/external cards/quotes). Plain-text fallback when no facets.
+    // When `maxHeight` is set, wrap in a scroll container sized to that value.
+    const maxHeight = typeof node.maxHeight === "string" ? node.maxHeight : null;
+    const sectionOpen = maxHeight
+      ? `<section class=\\"lb-posts lb-posts-scroll\\" style=\\"--lb-posts-max:${escapeRustString(maxHeight)}\\">`
+      : `<section class=\\"lb-posts\\">`;
     return `
     // Posts
     if !input.posts.is_empty() {
-        html.push_str("<section class=\\"lb-posts\\">");
+        html.push_str("${sectionOpen}");
         for post in ${iter} {
             html.push_str("<article class=\\"lb-post\\">");
             if let Some(author) = &post.author {

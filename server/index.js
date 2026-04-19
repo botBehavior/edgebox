@@ -82,6 +82,38 @@ button:focus-visible,a:focus-visible,input:focus-visible,textarea:focus-visible{
 .lb-skeleton{background:linear-gradient(90deg,#f3f4f6 25%,#e5e7eb 50%,#f3f4f6 75%);background-size:200% 100%;animation:lb-shimmer 1.5s infinite;border-radius:var(--lb-radius)}
 @keyframes lb-shimmer{0%{background-position:200% 0}100%{background-position:-200% 0}}
 @keyframes lb-blink{0%,100%{opacity:1}50%{opacity:0}}
+
+/* Rich post rendering — emitted by the posts View codegen, FeedBox, and box_v1. */
+.lb-posts{display:flex;flex-direction:column;gap:0.75rem;max-width:100%;min-width:0}
+.lb-posts[data-scroll]{overflow-y:auto}
+.lb-post{background:var(--lb-bg,#fff);border:1px solid var(--lb-border,#e5e7eb);border-radius:var(--lb-radius,8px);padding:1rem;max-width:100%;min-width:0;overflow:hidden;word-wrap:break-word;overflow-wrap:anywhere;font-family:system-ui,sans-serif}
+.lb-post-author{display:flex;align-items:center;gap:0.5rem;font-size:0.9rem;margin-bottom:0.5rem;min-width:0}
+.lb-avatar{width:36px;height:36px;border-radius:50%;object-fit:cover;flex-shrink:0;background:var(--lb-bg-muted,#fafafa)}
+.lb-post-author .lb-name{font-weight:600;color:var(--lb-text,#1f2937);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.lb-post-author .lb-handle{color:var(--lb-text-secondary,#6b7280);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+.lb-post-title{font-size:1.05rem;font-weight:600;margin:0 0 0.5rem 0;line-height:1.3;color:var(--lb-text,#1f2937)}
+.lb-post-content{line-height:1.55;color:var(--lb-text,#1f2937);margin:0;white-space:pre-wrap;word-wrap:break-word;overflow-wrap:anywhere}
+.lb-post-time{display:block;font-size:0.8rem;color:var(--lb-text-tertiary,#9ca3af);margin-top:0.5rem}
+
+/* Facet spans */
+.lb-facet-link,.lb-facet-tag,.lb-facet-mention{color:var(--lb-primary,#2563eb);text-decoration:none}
+.lb-facet-link:hover,.lb-facet-tag:hover,.lb-facet-mention:hover{text-decoration:underline}
+
+/* Embeds */
+.lb-embed{display:block;margin-top:0.6rem;max-width:100%}
+.lb-embed-image{margin:0.6rem 0 0 0}
+.lb-embed-image img{display:block;width:100%;max-width:100%;max-height:400px;height:auto;object-fit:cover;border-radius:var(--lb-radius,8px);background:var(--lb-bg-muted,#fafafa)}
+.lb-embed-external{display:block;padding:0.75rem 0.9rem;border:1px solid var(--lb-border,#e5e7eb);border-radius:var(--lb-radius,8px);text-decoration:none;color:inherit;transition:background 0.12s}
+.lb-embed-external:hover{background:var(--lb-bg-muted,#fafafa)}
+.lb-embed-title{display:block;font-weight:600;margin-bottom:0.2rem;color:var(--lb-text,#1f2937);font-size:0.95rem}
+.lb-embed-desc{display:block;color:var(--lb-text-secondary,#6b7280);font-size:0.88rem;line-height:1.4;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.lb-embed-quote{margin:0.6rem 0 0 0;padding:0.5rem 0.75rem;border-left:3px solid var(--lb-border,#e5e7eb);color:var(--lb-text-secondary,#6b7280);font-style:italic;font-size:0.9rem;background:var(--lb-bg-muted,#fafafa);border-radius:0 var(--lb-radius,8px) var(--lb-radius,8px) 0}
+.lb-embed-quote a{color:var(--lb-primary,#2563eb);text-decoration:none;word-break:break-all}
+
+/* When the posts View sets a maxHeight, give it a scroll container treatment. */
+.lb-posts-scroll{max-height:var(--lb-posts-max,480px);overflow-y:auto;padding-right:0.25rem}
+.lb-posts-scroll::-webkit-scrollbar{width:6px}
+.lb-posts-scroll::-webkit-scrollbar-thumb{background:var(--lb-border,#e5e7eb);border-radius:3px}
 </style>
 <script type="module" src="/runner/app.js"></script>
 </head>
