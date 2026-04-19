@@ -18,6 +18,7 @@ struct LayoutNode {
     class: Option<String>,
     limit: Option<usize>,
     max_height: Option<String>,
+    height: Option<String>,
     visible: Option<bool>,
     col: Option<u32>,
     col_span: Option<u32>,
@@ -63,7 +64,7 @@ fn render_page(input: sdk::Input) -> String {
         Err(_) => {
             let layout: Vec<LayoutNode> = serde_json::from_str(&input.profile.bio).unwrap_or_else(|_| {
                 vec![
-                    LayoutNode { node_type: "text".into(), class: Some("view".into()), limit: None, max_height: None, visible: Some(true), col: None, col_span: None, row: None, row_span: None, src: None, content: Some("Welcome".into()), font_size: Some("2rem".into()), color: None, text_align: Some("center".into()), font_weight: Some("bold".into()), font_style: None, url: None, label: None, image_url: None, title: None, artist: None, art_url: None, actor_id: None, actor_config: None, style: None },
+                    LayoutNode { node_type: "text".into(), class: Some("view".into()), limit: None, max_height: None, height: None, visible: Some(true), col: None, col_span: None, row: None, row_span: None, src: None, content: Some("Welcome".into()), font_size: Some("2rem".into()), color: None, text_align: Some("center".into()), font_weight: Some("bold".into()), font_style: None, url: None, label: None, image_url: None, title: None, artist: None, art_url: None, actor_id: None, actor_config: None, style: None },
                 ]
             });
             LayoutSpec { box_type: "personal".into(), grid: Some(GridConfig { columns: Some(12), gap: Some("1rem".into()) }), theme: None, layout }
@@ -391,6 +392,13 @@ function viewContent(n){
         return '<img src="'+esc(url)+'" style="width:100%;height:100%;object-fit:cover" onerror="this.style.display=\'none\'">';
       }
       return '<div style="display:flex;align-items:center;justify-content:center;width:100%;height:100%;background:var(--box-bg);color:#ccc;font-size:2rem">&#128247;</div>';
+    case'banner':{
+      const burl=state.profile.bannerUrl||'';
+      if(burl){
+        return '<img src="'+esc(burl)+'" style="width:100%;height:100%;object-fit:cover;border-radius:var(--box-radius)" onerror="this.style.display=\'none\'">';
+      }
+      return '<div style="display:flex;align-items:center;justify-content:center;width:100%;height:100%;background:linear-gradient(135deg,#667eea,#764ba2);color:#fff;font-size:0.85rem;border-radius:var(--box-radius)">Banner (set on your atproto profile)</div>';
+    }
     case'posts':{
       let h='<div style="padding:8px;font-size:0.8rem;height:100%;overflow:hidden">';
       const posts=state.profile.posts||[];
@@ -558,6 +566,9 @@ function showToolbar(){
     t2+='<div class="ft-row"><label>Limit</label><input class="ft-input" type="number" min="1" max="100" value="'+(n.limit||'')+'" placeholder="All" onchange="setProp('+si+',\'limit\',this.value?+this.value:undefined)" style="width:60px" title="Max number of posts to render; blank = all">';
     t2+='<label>Max height</label><input class="ft-input" value="'+(n.maxHeight||'').replace(/"/g,'&quot;')+'" placeholder="e.g. 400px" onchange="setProp('+si+',\'maxHeight\',this.value||undefined)" style="width:90px" title="If set, posts scroll inside this height"></div>';
   }
+  if(n.type==='banner'){
+    t2+='<div class="ft-row"><label>Height</label><input class="ft-input" value="'+(n.height||'180px').replace(/"/g,'&quot;')+'" placeholder="180px" onchange="setProp('+si+',\'height\',this.value||undefined)" style="width:90px" title="Banner image height (CSS length)"></div>';
+  }
 
   // Style controls (all types)
   t2+='<div class="ft-row"><label>Padding</label><select class="ft-select" onchange="setViewStyle('+si+',\'padding\',this.value||undefined)"><option value="">None</option><option value="0.5rem"'+(vs.padding==='0.5rem'?' selected':'')+'>S</option><option value="1rem"'+(vs.padding==='1rem'?' selected':'')+'>M</option><option value="1.5rem"'+(vs.padding==='1.5rem'?' selected':'')+'>Lg</option><option value="2rem"'+(vs.padding==='2rem'?' selected':'')+'>XL</option></select>';
@@ -604,7 +615,8 @@ function showAddPicker(x,y){
       {type:'music',icon:'&#127925;',label:'Music'},
     ]},
     {label:'Profile',items:[
-      {type:'link', icon:'&#128279;',label:'Link'},
+      {type:'banner',icon:'&#127968;',label:'Banner'},
+      {type:'link',  icon:'&#128279;',label:'Link'},
     ]},
     {label:'Interactive',items:[
       {type:'actor',icon:'&#9881;',  label:'Actor'},
@@ -750,6 +762,7 @@ const VIEW_DEFAULTS={
   link:    {colSpan:6,  rowSpan:1},
   music:   {colSpan:12, rowSpan:1},
   actor:   {colSpan:6,  rowSpan:1},
+  banner:  {colSpan:12, rowSpan:1},
 };
 function addViewAt(type,x,y){
   const wrap=document.getElementById('canvas-wrap').getBoundingClientRect();
@@ -765,6 +778,7 @@ function addViewAt(type,x,y){
   if(type==='link'){node.url='';node.label='';node.imageUrl='';}
   if(type==='music'){node.class='micro-actor';node.title='';node.artist='';node.src='';node.artUrl='';}
   if(type==='actor'){node.class='actor';node.actorId='';node.actorConfig={};}
+  if(type==='banner'){node.height='180px';}
   state.spec.layout.push(node);
   state.selected=state.spec.layout.length-1;
   renderCanvas();showToolbar();

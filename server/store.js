@@ -104,10 +104,21 @@ async function fetchProfileFromAtproto(handle) {
     did,
     displayName: view.displayName || handle,
     bio: view.description || "",
-    avatarUrl: view.avatarRef ? `/box-assets/${encodeURIComponent(handle)}/avatar` : "",
+    avatarUrl: blobRefToUrl(pdsUrl, did, view.avatarRef),
+    bannerUrl: blobRefToUrl(pdsUrl, did, view.bannerRef),
     posts,
     links: view.links || [],
   };
+}
+
+// Turn a BlobRef (app.bsky.actor.profile.avatar/banner) into a public URL
+// that hits the author's PDS sync.getBlob XRPC. Returns empty string when
+// there's no blob to serve.
+function blobRefToUrl(pdsUrl, did, blobRef) {
+  if (!pdsUrl || !did || !blobRef) return "";
+  const link = blobRef?.ref?.$link || blobRef?.ref || blobRef?.cid;
+  if (!link) return "";
+  return `${pdsUrl.replace(/\/$/, "")}/xrpc/com.atproto.sync.getBlob?did=${encodeURIComponent(did)}&cid=${encodeURIComponent(link)}`;
 }
 
 /**

@@ -320,6 +320,7 @@ async function handleProfile(req, res, username, session) {
       displayName: profile.displayName,
       bio: profile.bio,
       avatarUrl: profile.avatarUrl,
+      bannerUrl: profile.bannerUrl || "",
     },
     posts: profile.posts,
     links: profile.links,

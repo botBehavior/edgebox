@@ -15,13 +15,21 @@ pub struct Input {
     pub viewer: Viewer,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct Profile {
+    #[serde(default)]
     pub username: String,
+    #[serde(default)]
     pub display_name: String,
+    #[serde(default)]
     pub bio: String,
+    #[serde(default)]
     pub avatar_url: Option<String>,
+    // Atproto profile banner — additive v1 extension. Empty for pre-atproto
+    // users; populated from app.bsky.actor.profile.banner blob reference.
+    #[serde(default)]
+    pub banner_url: Option<String>,
 }
 
 #[derive(Deserialize, Default)]

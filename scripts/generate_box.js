@@ -13,7 +13,7 @@ import { fileURLToPath } from "node:url";
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const ROOT_DIR = join(__dirname, "..");
 
-const VALID_TYPES = new Set(["text", "image", "posts", "link", "music", "actor"]);
+const VALID_TYPES = new Set(["text", "image", "posts", "link", "music", "actor", "banner"]);
 
 /**
  * Escape a string for embedding inside a Rust string literal.
@@ -68,6 +68,23 @@ const FRAGMENTS = {
             html.push_str("/");
             html.push_str(&escape_html(&img_src));
             html.push_str("\\" style=\\"max-width:100%;height:auto;display:block\\">");
+        }
+    }`;
+  },
+
+  banner: (node) => {
+    // Atproto profile banner — tall hero image from app.bsky.actor.profile.
+    // Pulls directly from input.profile.banner_url (the PDS getBlob URL).
+    // Height defaults to 180px; authors can override via node.height.
+    const height = escapeRustString(node.height || "180px");
+    return `
+    // Banner
+    if let Some(ref banner) = input.profile.banner_url {
+        if !banner.is_empty() {
+            html.push_str(&format!(
+                "<div class=\\"lb-banner\\" style=\\"height:${height};\\"><img src=\\"{}\\" alt=\\"\\" loading=\\"lazy\\" style=\\"width:100%;height:100%;object-fit:cover;display:block;border-radius:var(--lb-radius,8px);\\"></div>",
+                sanitize_url(banner),
+            ));
         }
     }`;
   },
