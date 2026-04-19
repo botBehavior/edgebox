@@ -1,15 +1,22 @@
-/**
- * Compilation pipeline: layout JSON → generated Rust → compiled .wasm
- * Calls cargo and wasm-opt directly — no bash dependency.
- */
+// Compilation pipeline: layout spec -> generated Rust -> compiled .wasm.
+//
+// Two entry points:
+//   compileForDid(did, layoutSpec)   — Phase 13D canonical. Writes output to
+//                                       the AppView cache under the DID.
+//   compileBox(identifier, layout)   — Back-compat. Routes atproto handles
+//                                       (dot-containing + resolvable) through
+//                                       compileForDid; other identifiers use
+//                                       the legacy per-user bundle path.
 
-import { writeFile, mkdir, stat } from "node:fs/promises";
+import { readFile, writeFile, mkdir, readdir, stat } from "node:fs/promises";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { generateBoxSource, validateLayout } from "../scripts/generate_box.js";
 import { saveLayout } from "./store.js";
+import { putBoxByDid, boxPath } from "./appview/boxes.js";
+import { getDidForHandle } from "./appview/cache.js";
 
 const execAsync = promisify(execFile);
 
@@ -20,9 +27,6 @@ const STAGING_DIR = join(ROOT_DIR, "boxes", "generated", "_staging");
 const STAGING_SRC = join(STAGING_DIR, "src");
 const MAX_SIZE = 1048576; // 1MB
 
-/**
- * Run a command and return { ok, stdout, stderr }.
- */
 async function run(cmd, args, opts = {}) {
   try {
     const result = await execAsync(cmd, args, { timeout: 120000, ...opts });
@@ -32,20 +36,14 @@ async function run(cmd, args, opts = {}) {
   }
 }
 
-/**
- * Compile a new Box from a layout spec.
- * @param {string} username
- * @param {Object} layoutSpec - The layout JSON spec
- * @returns {Promise<{ok: boolean, error?: string}>}
- */
-export async function compileBox(username, layoutSpec) {
-  // Validate
+// Shared stage 1-4: validate -> codegen -> cargo -> wasm-opt -> sanity check.
+// Returns { ok, rawWasmPath?, error? }.
+async function stageBuildArtifact(layoutSpec) {
   const validation = validateLayout(layoutSpec);
   if (!validation.valid) {
     return { ok: false, error: validation.error };
   }
 
-  // Generate Rust source
   let source;
   try {
     source = generateBoxSource(layoutSpec);
@@ -53,7 +51,6 @@ export async function compileBox(username, layoutSpec) {
     return { ok: false, error: `Code generation failed: ${e.message}` };
   }
 
-  // Write to staging directory
   await mkdir(STAGING_SRC, { recursive: true });
   const libPath = join(STAGING_SRC, "lib.rs");
   await writeFile(libPath, source, "utf-8");
@@ -61,7 +58,6 @@ export async function compileBox(username, layoutSpec) {
   const { utimes } = await import("node:fs/promises");
   await utimes(libPath, now, now);
 
-  // Step 1: cargo build
   const cargoResult = await run("cargo", [
     "build",
     "--release",
@@ -72,28 +68,27 @@ export async function compileBox(username, layoutSpec) {
     return { ok: false, error: `Cargo build failed: ${cargoResult.stderr.slice(-500)}` };
   }
 
-  // Step 2: wasm-opt (output to bundle directory)
-  const rawWasm = join(STAGING_DIR, "target", "wasm32-unknown-unknown", "release", "box_staging.wasm");
-  const bundleDir = join(ROOT_DIR, "data", "boxes", username);
-  const outputWasm = join(bundleDir, "box.wasm");
-  await mkdir(join(bundleDir, "assets"), { recursive: true });
+  return {
+    ok: true,
+    rawWasmPath: join(STAGING_DIR, "target", "wasm32-unknown-unknown", "release", "box_staging.wasm"),
+  };
+}
 
+async function optimizeAndCheck(rawWasmPath, outputWasm) {
   const optResult = await run("wasm-opt", [
     "-Os", "--enable-bulk-memory",
     "-o", outputWasm,
-    rawWasm,
+    rawWasmPath,
   ]);
   if (!optResult.ok) {
     return { ok: false, error: `wasm-opt failed: ${optResult.stderr.slice(-500)}` };
   }
 
-  // Step 3: Size gate
   const fileInfo = await stat(outputWasm);
   if (fileInfo.size > MAX_SIZE) {
     return { ok: false, error: `Binary too large: ${fileInfo.size} bytes (limit: ${MAX_SIZE})` };
   }
 
-  // Step 4: Import check
   const importCheck = await run("node", [
     "-e",
     `const fs=require('fs');const b=fs.readFileSync(process.argv[1]);WebAssembly.instantiate(b,{}).then(()=>process.exit(0)).catch(()=>process.exit(1))`,
@@ -103,45 +98,94 @@ export async function compileBox(username, layoutSpec) {
     return { ok: false, error: "Binary has unexpected Wasm imports" };
   }
 
-  // Save the layout spec
-  await saveLayout(username, layoutSpec);
+  return { ok: true, size: fileInfo.size };
+}
 
-  // Update bundle manifest — preserve existing actor metadata
+// Compiles a Box for a DID and writes the artifact into the AppView cache
+// (data/appview/boxes/{encoded-did}/box.wasm). No legacy paths touched.
+export async function compileForDid(did, layoutSpec) {
+  const build = await stageBuildArtifact(layoutSpec);
+  if (!build.ok) return build;
+
+  const out = boxPath(did);
+  await mkdir(dirname(out), { recursive: true });
+
+  const opt = await optimizeAndCheck(build.rawWasmPath, out);
+  if (!opt.ok) return opt;
+
+  return { ok: true, did, outputPath: out, size: opt.size };
+}
+
+// Back-compat: if the identifier is a resolvable atproto handle, go through
+// compileForDid; otherwise run the legacy per-user bundle pipeline (used by
+// pre-atproto fixtures like `alice`, `dist`, ...).
+export async function compileBox(identifier, layoutSpec) {
+  // Prefer atproto path if we have a DID for this identifier.
+  if (identifier && identifier.includes(".")) {
+    const did = await getDidForHandle(identifier);
+    if (did) return compileForDid(did, layoutSpec);
+  }
+  if (identifier && identifier.startsWith("did:")) {
+    return compileForDid(identifier, layoutSpec);
+  }
+
+  // Legacy per-user bundle path — writes layout + manifest alongside binary.
+  const build = await stageBuildArtifact(layoutSpec);
+  if (!build.ok) return build;
+
+  const bundleDir = join(ROOT_DIR, "data", "boxes", identifier);
+  const outputWasm = join(bundleDir, "box.wasm");
+  await mkdir(join(bundleDir, "assets"), { recursive: true });
+
+  const opt = await optimizeAndCheck(build.rawWasmPath, outputWasm);
+  if (!opt.ok) return opt;
+
+  await saveLayout(identifier, layoutSpec);
+  await updateLegacyManifest(bundleDir);
+
+  return { ok: true, outputPath: outputWasm, size: opt.size };
+}
+
+async function updateLegacyManifest(bundleDir) {
   let manifest;
   try {
-    const { readFile: rf } = await import("node:fs/promises");
-    const existing = await rf(join(bundleDir, "manifest.json"), "utf-8");
+    const existing = await readFile(join(bundleDir, "manifest.json"), "utf-8");
     manifest = JSON.parse(existing);
   } catch {
     manifest = { wasm: "box.wasm", assets: [], actors: [] };
   }
   manifest.wasm = "box.wasm";
-  // Refresh assets list from disk
+
   try {
-    const { readdir } = await import("node:fs/promises");
-    const assetsDir = join(bundleDir, "assets");
-    const files = await readdir(assetsDir);
+    const files = await readdir(join(bundleDir, "assets"));
     manifest.assets = files.map((f) => `assets/${f}`);
   } catch { manifest.assets = []; }
-  // Merge actors: preserve metadata for existing actors, add bare entries for new ones on disk
+
   try {
-    const { readdir } = await import("node:fs/promises");
-    const actorsDir = join(bundleDir, "actors");
-    const files = await readdir(actorsDir);
+    const files = await readdir(join(bundleDir, "actors"));
     const onDisk = files.filter((f) => f.endsWith(".wasm")).map((f) => f.replace(".wasm", ""));
     const existingActors = manifest.actors || [];
     const merged = [];
     for (const id of onDisk) {
-      const existing = existingActors.find((a) => a.id === id);
-      if (existing) {
-        merged.push(existing); // preserve all metadata
-      } else {
-        merged.push({ id, wasm: `actors/${id}.wasm` }); // bare entry for new actor
-      }
+      const hit = existingActors.find((a) => a.id === id);
+      merged.push(hit || { id, wasm: `actors/${id}.wasm` });
     }
     manifest.actors = merged;
   } catch { /* no actors dir */ }
-  await writeFile(join(bundleDir, "manifest.json"), JSON.stringify(manifest, null, 2), "utf-8");
 
-  return { ok: true };
+  await writeFile(join(bundleDir, "manifest.json"), JSON.stringify(manifest, null, 2), "utf-8");
+}
+
+// A compile target wired for the CompileQueue. Returns an async function
+// (did) => result that reads the layout from cache and compiles.
+export function createCompileTarget({ getLayout }) {
+  return async function compileFn(did) {
+    const layout = await getLayout(did);
+    if (!layout) {
+      throw new Error(`no layout for ${did}`);
+    }
+    const result = await compileForDid(did, layout);
+    if (!result.ok) throw new Error(result.error);
+    return result;
+  };
 }

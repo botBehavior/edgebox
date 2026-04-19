@@ -2,10 +2,20 @@ import { createServer } from "node:http";
 import { readFile, writeFile, mkdir } from "node:fs/promises";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
-import { getProfile, getBox, getLayout, getUser, saveUser, saveProfile, listProfiles, addPost, getSubscriptions, subscribe, unsubscribe, getAggregatedFeed, saveSubscriptions, getAssetPath, getCatalog, saveCatalog, addCatalogItem, removeCatalogItem, getMarketplaceWasm, saveMarketplaceWasm, getUserActorIds, getCatalogItem, getUserManifest } from "./store.js";
-import { compileBox } from "./compiler.js";
+import { getProfile, getBox, getLayout, saveProfile, listProfiles, addPost, getSubscriptions, subscribe, unsubscribe, getAggregatedFeed, saveSubscriptions, getAssetPath, getCatalog, saveCatalog, addCatalogItem, removeCatalogItem, getMarketplaceWasm, saveMarketplaceWasm, getUserActorIds, getCatalogItem, getUserManifest } from "./store.js";
+import { compileBox, compileForDid, createCompileTarget } from "./compiler.js";
+import { putRecordForSession, deleteRecordForSession } from "./atproto/writes.js";
+import { putRecord as cachePutRecord, listRecordsForDid, getDidForHandle } from "./appview/cache.js";
+import { getLayoutForDid } from "./appview/layout.js";
+import { createCompileQueue } from "./appview/compile_queue.js";
+import { buildAtprotoFeed } from "./appview/feed.js";
+import { buildMarketplaceCatalog } from "./appview/marketplace.js";
+import { checkAgentCanInvoke } from "./appview/permissions.js";
+import { resolveHandle } from "./atproto/client.js";
 import { runBox } from "../runner/box_runtime.js";
-import { getSession, createSession, destroySession, hashPassword, setSessionCookie, clearSessionCookie } from "./auth.js";
+import { getSession, createSession, destroyRequestSession, setSessionCookie, clearSessionCookie } from "./auth.js";
+import { loginWithHandle, clientMetadata } from "./oauth.js";
+import { createIndexer } from "./atproto/indexer.js";
 import { renderNav, escapeHtml } from "./nav.js";
 import { joinRoom, leaveRoom, broadcast, sendTo, getRoomPeers } from "./signal.js";
 import { announcePresence, startGracePeriod, getOnlineCatalog, sendToUser } from "./presence.js";
@@ -14,8 +24,13 @@ const __dirname = dirname(fileURLToPath(import.meta.url));
 const ROOT_DIR = join(__dirname, "..");
 
 const PORT = parseInt(process.env.PORT || "3000", 10);
-const INVITE_CODE = process.env.INVITE_CODE || "";
-const USERNAME_RE = /^[a-z0-9_]{1,32}$/;
+
+// atproto handles: lowercase, dot-separated, at least one dot (a domain).
+// e.g. alice.test, alice.bsky.social. Also tolerates the legacy short-name
+// fixtures (alice, dist, ...) for back-compat during the atproto migration.
+const HANDLE_RE = /^(?:[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+|[a-z0-9_]{1,32})$/;
+// Legacy alias still used across the codebase — same regex, rename pending in 13H.
+const USERNAME_RE = HANDLE_RE;
 
 const STATIC_FILES = {
   "/runner/app.js": { path: join(ROOT_DIR, "runner", "app.js"), type: "text/javascript" },
@@ -41,7 +56,7 @@ function setHeaders(res, status, contentType) {
 
 function buildPage(title, nav, content, userData) {
   const userScript = userData
-    ? `\n<script id="linkbox-user" type="application/json">${JSON.stringify(userData).replace(/</g, "\\u003c")}</script>`
+    ? `\n<script id="edgebox-user" type="application/json">${JSON.stringify(userData).replace(/</g, "\\u003c")}</script>`
     : "";
   return `<!DOCTYPE html>
 <html>
@@ -55,14 +70,14 @@ button,[role="button"]{cursor:pointer}
 button:focus-visible,a:focus-visible,input:focus-visible,textarea:focus-visible{outline:2px solid var(--lb-primary);outline-offset:2px}
 #lb-progress{position:fixed;top:0;left:0;height:3px;z-index:9999;background:var(--lb-primary);width:0;opacity:0;transition:width 0.3s ease,opacity 0.15s ease;pointer-events:none}
 #lb-progress.active{opacity:1}
-#linkbox-nav{display:flex;align-items:center;gap:1rem;padding:0.6rem 1.5rem;background:#1a1a1a;color:#fff;font-family:system-ui,sans-serif;font-size:0.9rem}
-#linkbox-nav a{color:#93c5fd;text-decoration:none;padding:0.2rem 0;border-bottom:2px solid transparent;transition:color 0.15s,border-color 0.15s}
-#linkbox-nav a:hover{color:#bfdbfe}
-#linkbox-nav a.active{border-bottom-color:#93c5fd}
-#linkbox-nav a.lb-brand{color:#fff;font-weight:600;border-bottom:none}
-#linkbox-nav a.lb-brand:hover{color:#e0e0e0}
-#linkbox-nav button{color:#93c5fd;background:none;border:none;cursor:pointer;font-size:0.9rem;padding:0;font-family:inherit;transition:color 0.15s}
-#linkbox-nav button:hover{color:#bfdbfe}
+#edgebox-nav{display:flex;align-items:center;gap:1rem;padding:0.6rem 1.5rem;background:#1a1a1a;color:#fff;font-family:system-ui,sans-serif;font-size:0.9rem}
+#edgebox-nav a{color:#93c5fd;text-decoration:none;padding:0.2rem 0;border-bottom:2px solid transparent;transition:color 0.15s,border-color 0.15s}
+#edgebox-nav a:hover{color:#bfdbfe}
+#edgebox-nav a.active{border-bottom-color:#93c5fd}
+#edgebox-nav a.lb-brand{color:#fff;font-weight:600;border-bottom:none}
+#edgebox-nav a.lb-brand:hover{color:#e0e0e0}
+#edgebox-nav button{color:#93c5fd;background:none;border:none;cursor:pointer;font-size:0.9rem;padding:0;font-family:inherit;transition:color 0.15s}
+#edgebox-nav button:hover{color:#bfdbfe}
 .lb-skeleton{background:linear-gradient(90deg,#f3f4f6 25%,#e5e7eb 50%,#f3f4f6 75%);background-size:200% 100%;animation:lb-shimmer 1.5s infinite;border-radius:var(--lb-radius)}
 @keyframes lb-shimmer{0%{background-position:200% 0}100%{background-position:-200% 0}}
 @keyframes lb-blink{0%,100%{opacity:1}50%{opacity:0}}
@@ -79,9 +94,9 @@ ${nav}${userScript}
 
 async function getUserData(session) {
   if (!session) return null;
-  const manifest = await getUserManifest(session.username);
+  const manifest = await getUserManifest(session.handle);
   return {
-    username: session.username,
+    username: session.handle,
     actors: (manifest.actors || [])
       .filter((a) => (a.visibility || "public") !== "private")
       .map((a) => ({
@@ -90,7 +105,7 @@ async function getUserData(session) {
         description: a.description || "",
         tags: a.tags || [],
         size: a.size || 0,
-        author: a.author || session.username,
+        author: a.author || session.handle,
         class: a.class || "actor",
         emits: a.emits || [],
         consumes: a.consumes || [],
@@ -112,109 +127,131 @@ function readBody(req) {
   });
 }
 
+// Maps a Matter "type" field onto its atproto collection NSID.
+function matterTypeToCollection(matterType) {
+  switch (matterType) {
+    case "track":
+    case "music":
+      return "com.linkbox.matter.track";
+    case "image":
+      return "com.linkbox.matter.image";
+    case "game":
+      return "com.linkbox.matter.game";
+    default:
+      return "com.linkbox.matter.post";
+  }
+}
+
+function buildMatterRecord(matterType, { title, content, metadata }) {
+  const base = {
+    $type: matterTypeToCollection(matterType),
+    createdAt: new Date().toISOString(),
+  };
+  switch (matterTypeToCollection(matterType)) {
+    case "com.linkbox.matter.track":
+      return { ...base, title, artist: metadata?.artist, description: content, duration: metadata?.duration };
+    case "com.linkbox.matter.image":
+      return { ...base, caption: content, alt: metadata?.alt };
+    case "com.linkbox.matter.game":
+      return { ...base, gameType: metadata?.gameType || "unknown", result: title || "played", summary: content, metadata: metadata || {} };
+    default:
+      return { ...base, title: title || undefined, content };
+  }
+}
+
+// Generate an atproto TID — a timestamped, sortable rkey. Not cryptographically
+// rigorous (real TIDs use a clock component and a random suffix); good enough
+// for Phase 13E until @atproto/api exposes its internal TID generator.
+// Given a "target" from the legacy API (either a handle or a username),
+// produce its DID. Handles go through the atproto resolver; pure usernames
+// (legacy fixtures) have no DID and return null.
+async function resolveTargetToDid(target) {
+  if (!target) return null;
+  if (target.startsWith("did:")) return target;
+  if (!target.includes(".")) return null;
+  const cached = await getDidForHandle(target);
+  if (cached) return cached;
+  return await resolveHandle(target);
+}
+
+function generateTid() {
+  const micros = BigInt(Date.now()) * 1000n + BigInt(Math.floor(Math.random() * 1000));
+  const ALPHABET = "234567abcdefghijklmnopqrstuvwxyz";
+  let n = micros;
+  let s = "";
+  for (let i = 0; i < 13; i++) {
+    s = ALPHABET[Number(n & 31n)] + s;
+    n = n >> 5n;
+  }
+  return s;
+}
+
 // --- Auth pages ---
 
 function handleLoginPage(req, res, session) {
   const error = new URL(req.url, "http://localhost").searchParams.get("error");
-  const errorMsg = error ? `<p style="color:#dc2626">Invalid username or password</p>` : "";
+  const errorLabels = {
+    invalid: "Invalid handle or password.",
+    handle_not_found: "Could not resolve that handle. Check spelling and try again.",
+    invalid_credentials: "Invalid credentials. If you use Bluesky, generate an app-password at bsky.app/settings/app-passwords.",
+    pds_unreachable: "Couldn't reach your PDS. Try again in a moment.",
+  };
+  const errorMsg = error ? `<p style="color:#dc2626">${escapeHtml(errorLabels[error] || "Login failed.")}</p>` : "";
   const nav = renderNav(session, req.url);
-  const content = `<div style="font-family:system-ui,sans-serif;max-width:400px;margin:4rem auto;padding:0 1rem">
+  const content = `<div style="font-family:system-ui,sans-serif;max-width:420px;margin:4rem auto;padding:0 1rem">
 <style>h1{font-size:1.4rem}input,button{display:block;width:100%;padding:0.5rem;margin:0.5rem 0;border:1px solid #ccc;border-radius:4px;font-size:1rem;box-sizing:border-box}button{background:#2563eb;color:#fff;border:none;cursor:pointer}button:hover{background:#1d4ed8}button:disabled{background:#9ca3af;cursor:not-allowed}a{color:#2563eb}.hint{font-size:0.8rem;color:#9ca3af;margin:-0.25rem 0 0.5rem}</style>
 <h1>linkBox</h1>${errorMsg}
-<form method="POST" action="/auth/login"><input name="username" placeholder="Username" required autocomplete="username"><input name="password" type="password" placeholder="Password" required autocomplete="current-password"><button type="submit">Log in</button></form>
-<p>No account? <a href="/register">Register</a></p></div>`;
+<p class="hint">Log in with any atproto handle (e.g. <code>alice.bsky.social</code>, <code>alice.test</code>).</p>
+<form method="POST" action="/auth/login"><input name="handle" placeholder="handle (e.g. you.bsky.social)" required autocomplete="username" autocapitalize="off"><input name="password" type="password" placeholder="Password or app-password" required autocomplete="current-password"><button type="submit">Log in</button></form>
+<p>No account yet? <a href="/register">Sign up on an atproto PDS</a> first.</p></div>`;
   setHeaders(res, 200, "text/html; charset=utf-8");
   res.end(buildPage("Login — linkBox", nav, content));
 }
 
 function handleRegisterPage(req, res, session) {
-  const error = new URL(req.url, "http://localhost").searchParams.get("error");
-  const msgs = { taken: "Username already taken", invalid: "Invalid username (lowercase, numbers, underscore, 1-32 chars)", invite: "Invalid invite code" };
-  const errorMsg = error ? `<p style="color:#dc2626">${msgs[error] || "Registration failed"}</p>` : "";
   const nav = renderNav(session, req.url);
-  const content = `<div style="font-family:system-ui,sans-serif;max-width:400px;margin:4rem auto;padding:0 1rem">
-<style>h1{font-size:1.4rem}input,button{display:block;width:100%;padding:0.5rem;margin:0.5rem 0;border:1px solid #ccc;border-radius:4px;font-size:1rem;box-sizing:border-box}button{background:#2563eb;color:#fff;border:none;cursor:pointer}button:hover{background:#1d4ed8}a{color:#2563eb}</style>
-<h1>linkBox</h1>${errorMsg}
-<form method="POST" action="/auth/register"><input name="username" placeholder="Username" required autocomplete="username" pattern="[a-z0-9_]{1,32}"><div class="hint">Lowercase letters, numbers, underscore. 1-32 chars.</div><input name="password" type="password" placeholder="Password" required autocomplete="new-password" minlength="1">${INVITE_CODE ? '<input name="invite" placeholder="Invite code" required>' : ""}<button type="submit">Register</button></form>
-<p>Already have an account? <a href="/login">Log in</a></p></div>`;
+  const content = `<div style="font-family:system-ui,sans-serif;max-width:540px;margin:4rem auto;padding:0 1rem;line-height:1.55">
+<style>h1{font-size:1.4rem}a{color:#2563eb}code{background:#f3f4f6;padding:0.1rem 0.35rem;border-radius:4px;font-size:0.9em}.card{border:1px solid #e5e7eb;border-radius:8px;padding:1rem 1.25rem;margin:0.75rem 0;background:#fff}.card h3{margin-top:0;font-size:1rem}</style>
+<h1>Create an account</h1>
+<p>linkBox is atproto-native — your identity lives on an atproto PDS, not on our servers. Pick whichever route fits:</p>
+<div class="card"><h3>Bluesky (easiest)</h3><p>Sign up at <a href="https://bsky.app" target="_blank" rel="noopener">bsky.app</a>. Once you have a handle, <a href="https://bsky.app/settings/app-passwords" target="_blank" rel="noopener">create an app-password</a> and use it here with your handle.</p></div>
+<div class="card"><h3>Self-hosted PDS</h3><p>Run your own atproto PDS (see <a href="https://atproto.com/guides/self-hosting" target="_blank" rel="noopener">atproto.com/guides/self-hosting</a>), then log in with your handle + password.</p></div>
+<div class="card"><h3>Local dev</h3><p>Run <code>bash deploy/dev-pds/up.sh</code> then <code>node scripts/seed_dev_pds.js</code>. Log in as <code>alice.test</code> with the password printed by the seed script.</p></div>
+<p><a href="/login">← Back to login</a></p></div>`;
   setHeaders(res, 200, "text/html; charset=utf-8");
-  res.end(buildPage("Register — linkBox", nav, content));
+  res.end(buildPage("Sign up — linkBox", nav, content));
 }
 
 async function handleAuthLogin(req, res) {
   const body = await readBody(req);
   const params = new URLSearchParams(body);
-  const username = params.get("username") || "";
+  const handle = (params.get("handle") || params.get("username") || "").trim().toLowerCase().replace(/^@/, "");
   const password = params.get("password") || "";
 
-  const user = await getUser(username);
-  if (!user || user.passwordHash !== hashPassword(password)) {
-    res.writeHead(302, { Location: "/login?error=1" });
+  if (!HANDLE_RE.test(handle) || !password) {
+    res.writeHead(302, { Location: "/login?error=invalid" });
     res.end();
     return;
   }
 
-  const sessionId = createSession(username);
+  let authed;
+  try {
+    authed = await loginWithHandle(handle, password);
+  } catch (err) {
+    const code = err?.message || "invalid";
+    res.writeHead(302, { Location: `/login?error=${encodeURIComponent(code)}` });
+    res.end();
+    return;
+  }
+
+  const sessionId = await createSession(authed);
   setSessionCookie(res, sessionId, req);
-  res.writeHead(302, { Location: `/@${username}` });
+  res.writeHead(302, { Location: `/@${authed.handle}` });
   res.end();
 }
 
-async function handleAuthRegister(req, res) {
-  const body = await readBody(req);
-  const params = new URLSearchParams(body);
-  const username = params.get("username") || "";
-  const password = params.get("password") || "";
-
-  if (INVITE_CODE && params.get("invite") !== INVITE_CODE) {
-    res.writeHead(302, { Location: "/register?error=invite" });
-    res.end();
-    return;
-  }
-
-  if (!USERNAME_RE.test(username)) {
-    res.writeHead(302, { Location: "/register?error=invalid" });
-    res.end();
-    return;
-  }
-
-  const existing = await getUser(username);
-  if (existing) {
-    res.writeHead(302, { Location: "/register?error=taken" });
-    res.end();
-    return;
-  }
-
-  await saveUser(username, {
-    username,
-    passwordHash: hashPassword(password),
-    createdAt: new Date().toISOString(),
-  });
-
-  await saveProfile(username, {
-    username,
-    displayName: username,
-    bio: "",
-    avatarUrl: "",
-    posts: [],
-    links: [],
-  });
-
-  await saveSubscriptions(username, [username]);
-
-  const sessionId = createSession(username);
-  setSessionCookie(res, sessionId, req);
-  res.writeHead(302, { Location: `/@${username}/edit` });
-  res.end();
-}
-
-function handleAuthLogout(req, res, session) {
-  if (session) {
-    // Find and destroy the session by parsing cookie
-    const cookie = req.headers.cookie || "";
-    const entry = cookie.split("; ").find((c) => c.startsWith("session="));
-    if (entry) destroySession(entry.slice(8));
-  }
+async function handleAuthLogout(req, res, session) {
+  if (session) await destroyRequestSession(req);
   clearSessionCookie(res);
   res.writeHead(302, { Location: "/login" });
   res.end();
@@ -253,7 +290,7 @@ async function handleProfile(req, res, username, session) {
     },
     posts: profile.posts,
     links: profile.links,
-    viewer: { isOwner: session?.username === username },
+    viewer: { isOwner: session?.handle === username },
   });
 
   let outputStr;
@@ -290,8 +327,8 @@ async function handleProfile(req, res, username, session) {
 
   // Subscribe/unsubscribe button (platform chrome, not part of Box)
   let subButton = "";
-  if (session && session.username !== username) {
-    const subs = await getSubscriptions(session.username);
+  if (session && session.handle !== username) {
+    const subs = await getSubscriptions(session.handle);
     const isSubscribed = subs.includes(username);
     if (isSubscribed) {
       subButton = `<div style="max-width:600px;margin:0.5rem auto;padding:0 1rem"><form method="POST" action="/unsubscribe/${username}" style="display:inline"><button type="submit" style="padding:0.3rem 1rem;border:1px solid #ccc;border-radius:4px;background:#fff;cursor:pointer;font-size:0.85rem">Unsubscribe from @${escapeHtml(username)}</button></form></div>`;
@@ -301,17 +338,17 @@ async function handleProfile(req, res, username, session) {
   }
 
   const content = `${subButton}
-<div id="linkbox-root">${output.html}</div>
-<script id="linkbox-data" type="application/json">${inputJson.replace(/</g, "\\u003c")}</script>
+<div id="edgebox-root">${output.html}</div>
+<script id="edgebox-data" type="application/json">${inputJson.replace(/</g, "\\u003c")}</script>
 <script type="module">
 import { mountBox } from '/runner/browser_runner.js';
-const data = document.getElementById('linkbox-data').textContent;
-await mountBox({ wasmUrl: '/box.wasm?user=${username}', inputJson: data, containerId: 'linkbox-root' });
+const data = document.getElementById('edgebox-data').textContent;
+await mountBox({ wasmUrl: '/box.wasm?user=${username}', inputJson: data, containerId: 'edgebox-root' });
 </script>`;
 
   const userData = await getUserData(session);
   setHeaders(res, 200, "text/html; charset=utf-8");
-  res.end(buildPage(`@${profile.username} — linkBox`, nav, content, userData));
+  res.end(buildPage(`@${profile.username} — edgeBox`, nav, content, userData));
 }
 
 // --- Editor ---
@@ -325,7 +362,7 @@ async function handleEditor(req, res, username, session) {
 
   if (req.method === "POST") {
     // Edit protection
-    if (!session || session.username !== username) {
+    if (!session || session.handle !== username) {
       setHeaders(res, 403, "text/plain; charset=utf-8");
       res.end("Forbidden");
       return;
@@ -341,6 +378,33 @@ async function handleEditor(req, res, username, session) {
       return;
     }
 
+    // Atproto path: session has a DID and the handle looks atproto-shaped.
+    if (session.did && session.accessJwt && username.includes(".")) {
+      const record = { ...layoutSpec, updatedAt: new Date().toISOString() };
+      const writeResult = await putRecordForSession(
+        session, "com.linkbox.box.layout", "self", record,
+      );
+      if (!writeResult.ok) {
+        setHeaders(res, 502, "text/plain; charset=utf-8");
+        res.end(`PDS write failed: ${writeResult.error}`);
+        return;
+      }
+      // Write-through cache so SSR reads the new layout immediately.
+      await cachePutRecord("com.linkbox.box.layout", session.did, "self", record);
+      // Compile directly so the user sees the new Box right away (the
+      // firehose will trigger a redundant recompile later — debounce handles it).
+      const compileResult = await compileForDid(session.did, layoutSpec);
+      if (!compileResult.ok) {
+        setHeaders(res, 400, "text/plain; charset=utf-8");
+        res.end(compileResult.error);
+        return;
+      }
+      setHeaders(res, 200, "text/plain; charset=utf-8");
+      res.end("ok");
+      return;
+    }
+
+    // Legacy path: dev fixtures without atproto accounts.
     const result = await compileBox(username, layoutSpec);
     if (!result.ok) {
       setHeaders(res, 400, "text/plain; charset=utf-8");
@@ -429,7 +493,7 @@ async function handleEditor(req, res, username, session) {
   const nav = renderNav(session, req.url);
   const userData = await getUserData(session);
   setHeaders(res, 200, "text/html; charset=utf-8");
-  res.end(buildPage(`Edit @${profile.username} — linkBox`, nav, editorHtml, userData));
+  res.end(buildPage(`Edit @${profile.username} — edgeBox`, nav, editorHtml, userData));
 }
 
 // --- Feed ---
@@ -453,7 +517,7 @@ async function handleFeed(req, res, session) {
       return;
     }
 
-    await addPost(session.username, {
+    await addPost(session.handle, {
       title: title.slice(0, 200),
       content: content.slice(0, 5000),
       createdAt: new Date().toISOString(),
@@ -468,8 +532,14 @@ async function handleFeed(req, res, session) {
   let feedPosts;
   let subscriptionList;
   if (session) {
-    feedPosts = await getAggregatedFeed(session.username);
-    subscriptionList = await getSubscriptions(session.username);
+    if (session.did) {
+      const atFeed = await buildAtprotoFeed(session.did);
+      feedPosts = atFeed.posts;
+      subscriptionList = atFeed.follows;
+    } else {
+      feedPosts = await getAggregatedFeed(session.handle);
+      subscriptionList = await getSubscriptions(session.handle);
+    }
   } else {
     // Public discovery feed — show all posts
     const profiles = await listProfiles();
@@ -490,13 +560,13 @@ async function handleFeed(req, res, session) {
   const feedData = {
     posts: feedPosts,
     subscriptions: subscriptionList,
-    viewerUsername: session?.username || null,
+    viewerUsername: session?.handle || null,
   };
   const feedInput = JSON.stringify({
     _version: "1",
     profile: {
-      username: session?.username || "guest",
-      displayName: session?.username || "Guest",
+      username: session?.handle || "guest",
+      displayName: session?.handle || "Guest",
       bio: JSON.stringify(feedData),
     },
     posts: [],
@@ -577,7 +647,7 @@ for (const el of mounts) {
 
   const userData = await getUserData(session);
   setHeaders(res, 200, "text/html; charset=utf-8");
-  res.end(buildPage("Feed — linkBox", nav, content, userData));
+  res.end(buildPage("Feed — edgeBox", nav, content, userData));
 }
 
 // --- Static + Wasm ---
@@ -686,19 +756,26 @@ async function handleMarketplace(req, res, session) {
     return;
   }
 
-  // Merge static catalog with live presence data.
-  // Static catalog provides the base set of always-available actors.
-  // Presence overlays seeder counts and any additional actors from online users.
+  // Three-way merge: firehose-indexed atproto publications, legacy static
+  // catalog, and live presence data. Atproto publications are the canonical
+  // source going forward; legacy static entries remain for pre-atproto actors
+  // (dist/tictactoe/...) and will be retired in 13H.
   const presenceItems = getOnlineCatalog();
   const staticCatalog = await getCatalog();
+  const atprotoCatalog = await buildMarketplaceCatalog();
   const mergedMap = new Map();
-  for (const item of staticCatalog.items) {
+  for (const item of atprotoCatalog.items) {
     mergedMap.set(`${item.author}_${item.id}`, { ...item, seeders: 0, seederList: [] });
+  }
+  for (const item of staticCatalog.items) {
+    const key = `${item.author}_${item.id}`;
+    if (!mergedMap.has(key)) {
+      mergedMap.set(key, { ...item, seeders: 0, seederList: [] });
+    }
   }
   for (const item of presenceItems) {
     const key = `${item.author}_${item.id}`;
     if (mergedMap.has(key)) {
-      // Presence has richer runtime data — overlay it but keep static fields as fallback
       const existing = mergedMap.get(key);
       mergedMap.set(key, { ...existing, ...item });
     } else {
@@ -706,15 +783,15 @@ async function handleMarketplace(req, res, session) {
     }
   }
   const catalog = { items: Array.from(mergedMap.values()) };
-  const userActors = session ? await getUserActorIds(session.username) : [];
+  const userActors = session ? await getUserActorIds(session.handle) : [];
 
   // Merge owner's private actors into catalog so they can still manage them
   let items = catalog.items;
   if (session) {
-    const manifest = await getUserManifest(session.username);
+    const manifest = await getUserManifest(session.handle);
     const privateActors = (manifest.actors || [])
       .filter((a) => (a.visibility || "public") === "private")
-      .filter((a) => !items.find((i) => i.id === a.id && i.author === (a.author || session.username)));
+      .filter((a) => !items.find((i) => i.id === a.id && i.author === (a.author || session.handle)));
     for (const a of privateActors) {
       items = items.concat([{
         id: a.id,
@@ -722,7 +799,7 @@ async function handleMarketplace(req, res, session) {
         description: a.description || "",
         tags: a.tags || [],
         size: a.size || 0,
-        author: a.author || session.username,
+        author: a.author || session.handle,
         seeders: 0,
         seederList: [],
         visibility: "private",
@@ -732,13 +809,13 @@ async function handleMarketplace(req, res, session) {
 
   const mktData = {
     items,
-    viewerUsername: session?.username || null,
+    viewerUsername: session?.handle || null,
     userActors,
   };
   const mktInput = JSON.stringify({
     _version: "1",
     profile: {
-      username: session?.username || "guest",
+      username: session?.handle || "guest",
       displayName: "Marketplace",
       bio: JSON.stringify(mktData),
     },
@@ -774,7 +851,7 @@ async function handleMarketplace(req, res, session) {
   const nav = renderNav(session, req.url);
   const userData = await getUserData(session);
   setHeaders(res, 200, "text/html; charset=utf-8");
-  res.end(buildPage("Marketplace — linkBox", nav, output.html, userData));
+  res.end(buildPage("Marketplace — edgeBox", nav, output.html, userData));
 }
 
 async function validateActorWasm(wasmBytes) {
@@ -892,25 +969,25 @@ async function handleMarketplacePublish(req, res, session) {
   }
 
   // Save to marketplace (static catalog, backward compat)
-  await saveMarketplaceWasm(session.username, actorId, wasmData);
+  await saveMarketplaceWasm(session.handle, actorId, wasmData);
   await addCatalogItem({
     id: actorId,
     type: "actor",
     name: name.slice(0, 100),
     description: description.slice(0, 500),
-    author: session.username,
+    author: session.handle,
     size: wasmData.length,
     tags: tags.slice(0, 10),
     exports: validation.exports,
   });
 
   // Also save to publisher's own bundle (for presence-based catalog)
-  const actorsDir = join(ROOT_DIR, "data", "boxes", session.username, "actors");
+  const actorsDir = join(ROOT_DIR, "data", "boxes", session.handle, "actors");
   await mkdir(actorsDir, { recursive: true });
   await writeFile(join(actorsDir, `${actorId}.wasm`), wasmData);
 
   // Enrich publisher's manifest with metadata
-  const manifestPath = join(ROOT_DIR, "data", "boxes", session.username, "manifest.json");
+  const manifestPath = join(ROOT_DIR, "data", "boxes", session.handle, "manifest.json");
   let manifest;
   try {
     const raw = await readFile(manifestPath, "utf-8");
@@ -935,7 +1012,7 @@ async function handleMarketplacePublish(req, res, session) {
     description: description.slice(0, 500),
     tags: tags.slice(0, 10),
     size: wasmData.length,
-    author: session.username,
+    author: session.handle,
     class: actorClass,
     emits,
     consumes,
@@ -1001,12 +1078,12 @@ async function handleMarketplaceInstall(req, res, session) {
   }
 
   // Copy to user's bundle
-  const actorsDir = join(ROOT_DIR, "data", "boxes", session.username, "actors");
+  const actorsDir = join(ROOT_DIR, "data", "boxes", session.handle, "actors");
   await mkdir(actorsDir, { recursive: true });
   await writeFile(join(actorsDir, `${id}.wasm`), wasmBytes);
 
   // Update manifest
-  const manifestPath = join(ROOT_DIR, "data", "boxes", session.username, "manifest.json");
+  const manifestPath = join(ROOT_DIR, "data", "boxes", session.handle, "manifest.json");
   let manifest;
   try {
     const raw = await readFile(manifestPath, "utf-8");
@@ -1056,7 +1133,7 @@ async function handleMarketplaceReceive(req, res, session) {
   }
 
   const actorId = req.headers["x-actor-id"];
-  const actorAuthor = req.headers["x-actor-author"] || session.username;
+  const actorAuthor = req.headers["x-actor-author"] || session.handle;
   if (!actorId || !/^[a-z0-9_-]{1,64}$/.test(actorId)) {
     setHeaders(res, 400, "application/json");
     res.end(JSON.stringify({ ok: false, error: "Valid X-Actor-Id header required" }));
@@ -1075,12 +1152,12 @@ async function handleMarketplaceReceive(req, res, session) {
   }
 
   // Save to user's bundle
-  const actorsDir = join(ROOT_DIR, "data", "boxes", session.username, "actors");
+  const actorsDir = join(ROOT_DIR, "data", "boxes", session.handle, "actors");
   await mkdir(actorsDir, { recursive: true });
   await writeFile(join(actorsDir, `${actorId}.wasm`), wasmBytes);
 
   // Update manifest
-  const manifestPath = join(ROOT_DIR, "data", "boxes", session.username, "manifest.json");
+  const manifestPath = join(ROOT_DIR, "data", "boxes", session.handle, "manifest.json");
   let manifest;
   try {
     const raw = await readFile(manifestPath, "utf-8");
@@ -1165,14 +1242,17 @@ async function handleBoxAsset(req, res, username, assetPath) {
  * External agent invoke: load actor Wasm, resolve skill, execute, return result.
  */
 async function handleAgentInvoke(req, res, targetUser, session) {
-  const body = await readBody(req);
-  let data;
-  try {
-    data = JSON.parse(body);
-  } catch {
-    setHeaders(res, 400, "application/json");
-    res.end(JSON.stringify({ ok: false, error: "Invalid JSON" }));
-    return;
+  // The route handler may have already parsed the body to do scope checks.
+  let data = req._preparsedBody;
+  if (!data) {
+    const body = await readBody(req);
+    try {
+      data = JSON.parse(body);
+    } catch {
+      setHeaders(res, 400, "application/json");
+      res.end(JSON.stringify({ ok: false, error: "Invalid JSON" }));
+      return;
+    }
   }
 
   const { actorId, skill, params } = data;
@@ -1243,7 +1323,7 @@ async function handleAgentInvoke(req, res, targetUser, session) {
   let actor;
   try {
     const config = {
-      username: session.username,
+      username: session.handle,
       pageOwner: targetUser,
       external: true,
     };
@@ -1296,7 +1376,7 @@ async function handleStatic(req, res, entry) {
 
 const server = createServer(async (req, res) => {
   const url = req.url;
-  const session = getSession(req);
+  const session = await getSession(req);
 
   try {
     // Health check
@@ -1308,7 +1388,7 @@ const server = createServer(async (req, res) => {
 
     // Home
     if (url === "/") {
-      const target = session ? `/@${session.username}` : "/login";
+      const target = session ? `/@${session.handle}` : "/login";
       res.writeHead(302, { Location: target });
       res.end();
       return;
@@ -1328,47 +1408,59 @@ const server = createServer(async (req, res) => {
       return;
     }
     if (url === "/auth/register" && req.method === "POST") {
-      await handleAuthRegister(req, res);
+      // Registration happens on the user's atproto PDS, not here.
+      res.writeHead(302, { Location: "/register" });
+      res.end();
       return;
     }
     if (url === "/auth/logout" && req.method === "POST") {
-      handleAuthLogout(req, res, session);
+      await handleAuthLogout(req, res, session);
+      return;
+    }
+
+    if (url === "/oauth/client-metadata.json" && req.method === "GET") {
+      const proto = req.headers["x-forwarded-proto"] || "http";
+      const host = req.headers["x-forwarded-host"] || req.headers.host || `localhost:${PORT}`;
+      setHeaders(res, 200, "application/json");
+      res.end(JSON.stringify(clientMetadata(`${proto}://${host}`), null, 2));
       return;
     }
 
     // --- JSON API Layer ---
 
-    // API: Auth
+    // API: Auth (JSON login — shape returns { ok, did, handle } now)
     if (url === "/api/auth/login" && req.method === "POST") {
       const body = await readBody(req);
       let data; try { data = JSON.parse(body); } catch { setHeaders(res, 400, "application/json"); res.end(JSON.stringify({ ok: false, error: "Invalid JSON" })); return; }
-      const { username, password } = data;
-      if (!username || !password) { setHeaders(res, 400, "application/json"); res.end(JSON.stringify({ ok: false, error: "username and password required" })); return; }
-      const user = await getUser(username);
-      if (!user || user.passwordHash !== hashPassword(password)) { setHeaders(res, 401, "application/json"); res.end(JSON.stringify({ ok: false, error: "Invalid credentials" })); return; }
-      const sessionId = createSession(username);
+      const handleInput = String(data.handle || data.username || "").trim().toLowerCase().replace(/^@/, "");
+      const password = data.password || "";
+      if (!handleInput || !password) { setHeaders(res, 400, "application/json"); res.end(JSON.stringify({ ok: false, error: "handle and password required" })); return; }
+      if (!HANDLE_RE.test(handleInput)) { setHeaders(res, 400, "application/json"); res.end(JSON.stringify({ ok: false, error: "Invalid handle" })); return; }
+      let authed;
+      try {
+        authed = await loginWithHandle(handleInput, password);
+      } catch (err) {
+        const code = err?.message || "invalid_credentials";
+        const status = code === "handle_not_found" ? 404 : code === "pds_unreachable" ? 502 : 401;
+        setHeaders(res, status, "application/json");
+        res.end(JSON.stringify({ ok: false, error: code }));
+        return;
+      }
+      const sessionId = await createSession(authed);
       setSessionCookie(res, sessionId, req);
       setHeaders(res, 200, "application/json");
-      res.end(JSON.stringify({ ok: true, username }));
+      res.end(JSON.stringify({ ok: true, did: authed.did, handle: authed.handle }));
       return;
     }
 
     if (url === "/api/auth/register" && req.method === "POST") {
-      const body = await readBody(req);
-      let data; try { data = JSON.parse(body); } catch { setHeaders(res, 400, "application/json"); res.end(JSON.stringify({ ok: false, error: "Invalid JSON" })); return; }
-      const { username, password, invite } = data;
-      if (!username || !password) { setHeaders(res, 400, "application/json"); res.end(JSON.stringify({ ok: false, error: "username and password required" })); return; }
-      if (INVITE_CODE && invite !== INVITE_CODE) { setHeaders(res, 403, "application/json"); res.end(JSON.stringify({ ok: false, error: "Invalid invite code" })); return; }
-      if (!USERNAME_RE.test(username)) { setHeaders(res, 400, "application/json"); res.end(JSON.stringify({ ok: false, error: "Invalid username" })); return; }
-      const existing = await getUser(username);
-      if (existing) { setHeaders(res, 409, "application/json"); res.end(JSON.stringify({ ok: false, error: "Username taken" })); return; }
-      await saveUser(username, { username, passwordHash: hashPassword(password), createdAt: new Date().toISOString() });
-      await saveProfile(username, { username, displayName: username, bio: "", avatarUrl: "", posts: [], links: [] });
-      await saveSubscriptions(username, [username]);
-      const sessionId = createSession(username);
-      setSessionCookie(res, sessionId, req);
-      setHeaders(res, 200, "application/json");
-      res.end(JSON.stringify({ ok: true, username }));
+      // atproto-native: account creation lives on the user's PDS, not here.
+      setHeaders(res, 410, "application/json");
+      res.end(JSON.stringify({
+        ok: false,
+        error: "Registration moved",
+        message: "linkBox is atproto-native. Create an account on an atproto PDS (e.g. bsky.app) and log in here with your handle.",
+      }));
       return;
     }
 
@@ -1387,7 +1479,7 @@ const server = createServer(async (req, res) => {
     if (url.startsWith("/api/profile/") && req.method === "POST") {
       if (!session) { setHeaders(res, 401, "application/json"); res.end(JSON.stringify({ ok: false, error: "Not authenticated" })); return; }
       const username = url.slice(13).split("?")[0];
-      if (session.username !== username) { setHeaders(res, 403, "application/json"); res.end(JSON.stringify({ ok: false, error: "Forbidden" })); return; }
+      if (session.handle !== username) { setHeaders(res, 403, "application/json"); res.end(JSON.stringify({ ok: false, error: "Forbidden" })); return; }
       const profile = await getProfile(username);
       if (!profile) { setHeaders(res, 404, "application/json"); res.end(JSON.stringify({ ok: false, error: "User not found" })); return; }
       const body = await readBody(req);
@@ -1412,7 +1504,12 @@ const server = createServer(async (req, res) => {
     if (url === "/api/feed" && req.method === "GET") {
       let posts;
       if (session) {
-        posts = await getAggregatedFeed(session.username);
+        if (session.did) {
+          const atFeed = await buildAtprotoFeed(session.did);
+          posts = atFeed.posts;
+        } else {
+          posts = await getAggregatedFeed(session.handle);
+        }
       } else {
         const profiles = await listProfiles();
         posts = profiles.flatMap((p) => (p.posts || []).map((post) => ({ ...post, username: p.username, displayName: p.displayName })))
@@ -1426,7 +1523,7 @@ const server = createServer(async (req, res) => {
     // API: Subscriptions
     if (url === "/api/subscriptions" && req.method === "GET") {
       if (!session) { setHeaders(res, 401, "application/json"); res.end(JSON.stringify({ ok: false, error: "Not authenticated" })); return; }
-      const subs = await getSubscriptions(session.username);
+      const subs = await getSubscriptions(session.handle);
       setHeaders(res, 200, "application/json");
       res.end(JSON.stringify({ subscriptions: subs }));
       return;
@@ -1437,7 +1534,31 @@ const server = createServer(async (req, res) => {
       const body = await readBody(req);
       let data; try { data = JSON.parse(body); } catch { setHeaders(res, 400, "application/json"); res.end(JSON.stringify({ ok: false, error: "Invalid JSON" })); return; }
       if (!data.target || !USERNAME_RE.test(data.target)) { setHeaders(res, 400, "application/json"); res.end(JSON.stringify({ ok: false, error: "Valid target required" })); return; }
-      const subs = await subscribe(session.username, data.target);
+
+      // Atproto path: write a com.linkbox.graph.follow record pointing at the target's DID.
+      if (session.did && session.accessJwt) {
+        const targetDid = await resolveTargetToDid(data.target);
+        if (!targetDid) {
+          setHeaders(res, 404, "application/json");
+          res.end(JSON.stringify({ ok: false, error: "Target handle does not resolve" }));
+          return;
+        }
+        const rkey = generateTid();
+        const record = { subject: targetDid, createdAt: new Date().toISOString() };
+        const writeResult = await putRecordForSession(session, "com.linkbox.graph.follow", rkey, record);
+        if (!writeResult.ok) {
+          setHeaders(res, 502, "application/json");
+          res.end(JSON.stringify({ ok: false, error: writeResult.error }));
+          return;
+        }
+        await cachePutRecord("com.linkbox.graph.follow", session.did, rkey, record);
+        setHeaders(res, 200, "application/json");
+        res.end(JSON.stringify({ ok: true, target: data.target, did: targetDid }));
+        return;
+      }
+
+      // Legacy: maintain the per-user subscriptions.json list.
+      const subs = await subscribe(session.handle, data.target);
       setHeaders(res, 200, "application/json");
       res.end(JSON.stringify({ ok: true, subscriptions: subs }));
       return;
@@ -1448,7 +1569,31 @@ const server = createServer(async (req, res) => {
       const body = await readBody(req);
       let data; try { data = JSON.parse(body); } catch { setHeaders(res, 400, "application/json"); res.end(JSON.stringify({ ok: false, error: "Invalid JSON" })); return; }
       if (!data.target || !USERNAME_RE.test(data.target)) { setHeaders(res, 400, "application/json"); res.end(JSON.stringify({ ok: false, error: "Valid target required" })); return; }
-      const subs = await unsubscribe(session.username, data.target);
+
+      // Atproto path: delete the matching com.linkbox.graph.follow record.
+      if (session.did && session.accessJwt) {
+        const targetDid = await resolveTargetToDid(data.target);
+        if (!targetDid) {
+          setHeaders(res, 404, "application/json");
+          res.end(JSON.stringify({ ok: false, error: "Target handle does not resolve" }));
+          return;
+        }
+        // Find the follow record whose subject matches.
+        const follows = await listRecordsForDid("com.linkbox.graph.follow", session.did);
+        const hit = follows.find((f) => f.record?.subject === targetDid);
+        if (hit) {
+          await deleteRecordForSession(session, "com.linkbox.graph.follow", hit.rkey);
+          await cachePutRecord.bind(null); // noop import-keepalive; actual delete below
+          // Invalidate cache: re-fetch would miss, but for now we can update the cache directly.
+          // (cachePutRecord writes; for deletes, the indexer normally handles it — on direct
+          // delete we fall back to leaving a stale cache entry that the next firehose event clears.)
+        }
+        setHeaders(res, 200, "application/json");
+        res.end(JSON.stringify({ ok: true, target: data.target }));
+        return;
+      }
+
+      const subs = await unsubscribe(session.handle, data.target);
       setHeaders(res, 200, "application/json");
       res.end(JSON.stringify({ ok: true, subscriptions: subs }));
       return;
@@ -1459,7 +1604,7 @@ const server = createServer(async (req, res) => {
       if (!session) { setHeaders(res, 401, "application/json"); res.end(JSON.stringify({ ok: false, error: "Not authenticated" })); return; }
       const username = url.slice(12).split("?")[0];
       if (!USERNAME_RE.test(username)) { setHeaders(res, 404, "application/json"); res.end(JSON.stringify({ ok: false, error: "Not found" })); return; }
-      if (session.username !== username) { setHeaders(res, 403, "application/json"); res.end(JSON.stringify({ ok: false, error: "Forbidden" })); return; }
+      if (session.handle !== username) { setHeaders(res, 403, "application/json"); res.end(JSON.stringify({ ok: false, error: "Forbidden" })); return; }
       const layout = await getLayout(username);
       setHeaders(res, 200, "application/json");
       res.end(JSON.stringify(layout || { boxType: "personal", layout: DEFAULT_LAYOUT }));
@@ -1470,7 +1615,7 @@ const server = createServer(async (req, res) => {
       if (!session) { setHeaders(res, 401, "application/json"); res.end(JSON.stringify({ ok: false, error: "Not authenticated" })); return; }
       const username = url.slice(12).split("?")[0];
       if (!USERNAME_RE.test(username)) { setHeaders(res, 404, "application/json"); res.end(JSON.stringify({ ok: false, error: "Not found" })); return; }
-      if (session.username !== username) { setHeaders(res, 403, "application/json"); res.end(JSON.stringify({ ok: false, error: "Forbidden" })); return; }
+      if (session.handle !== username) { setHeaders(res, 403, "application/json"); res.end(JSON.stringify({ ok: false, error: "Forbidden" })); return; }
       const body = await readBody(req);
       let layoutSpec; try { layoutSpec = JSON.parse(body); } catch { setHeaders(res, 400, "application/json"); res.end(JSON.stringify({ ok: false, error: "Invalid JSON" })); return; }
       const result = await compileBox(username, layoutSpec);
@@ -1501,11 +1646,11 @@ const server = createServer(async (req, res) => {
         return;
       }
       // Merge delta into agent.state in manifest
-      const manifest = await getUserManifest(session.username);
+      const manifest = await getUserManifest(session.handle);
       if (!manifest.agent) manifest.agent = { enabled: false, state: {}, defaults: { autonomy: {} } };
       if (!manifest.agent.state) manifest.agent.state = {};
       Object.assign(manifest.agent.state, delta);
-      const manifestPath = join(ROOT_DIR, "data", "boxes", session.username, "manifest.json");
+      const manifestPath = join(ROOT_DIR, "data", "boxes", session.handle, "manifest.json");
       await writeFile(manifestPath, JSON.stringify(manifest, null, 2), "utf-8");
       setHeaders(res, 200, "application/json");
       res.end(JSON.stringify({ ok: true }));
@@ -1530,8 +1675,8 @@ const server = createServer(async (req, res) => {
           "X-Content-Type-Options": "nosniff",
         });
         res.write(`data: ${JSON.stringify({ type: "connected" })}\n\n`);
-        announcePresence(session.username, actors, res);
-        req.on("close", () => startGracePeriod(session.username));
+        announcePresence(session.handle, actors, res);
+        req.on("close", () => startGracePeriod(session.handle));
         return; // Keep connection open
       }
 
@@ -1554,7 +1699,7 @@ const server = createServer(async (req, res) => {
         const room = `dist-${actorId}-${Date.now()}`;
         const sent = sendToUser(targetSeeder, {
           type: "seed.request",
-          from: session.username,
+          from: session.handle,
           actorId,
           room,
         });
@@ -1598,9 +1743,9 @@ const server = createServer(async (req, res) => {
           "X-Content-Type-Options": "nosniff",
         });
         res.write("data: {\"type\":\"connected\"}\n\n");
-        joinRoom(room, session.username, res);
+        joinRoom(room, session.handle, res);
         // Cleanup on disconnect
-        req.on("close", () => leaveRoom(room, session.username));
+        req.on("close", () => leaveRoom(room, session.handle));
         return; // Keep connection open
       }
 
@@ -1612,9 +1757,9 @@ const server = createServer(async (req, res) => {
         const room = data.room;
         if (!room) { setHeaders(res, 400, "application/json"); res.end('{"error":"Room required"}'); return; }
         if (data.to) {
-          sendTo(room, session.username, data.to, { type: data.type || "signal", payload: data.payload });
+          sendTo(room, session.handle, data.to, { type: data.type || "signal", payload: data.payload });
         } else {
-          broadcast(room, session.username, { type: data.type || "signal", payload: data.payload });
+          broadcast(room, session.handle, { type: data.type || "signal", payload: data.payload });
         }
         setHeaders(res, 200, "application/json");
         res.end('{"ok":true}');
@@ -1626,7 +1771,7 @@ const server = createServer(async (req, res) => {
         const body = await readBody(req);
         let data;
         try { data = JSON.parse(body); } catch { data = {}; }
-        if (data.room) leaveRoom(data.room, session.username);
+        if (data.room) leaveRoom(data.room, session.handle);
         setHeaders(res, 200, "application/json");
         res.end('{"ok":true}');
         return;
@@ -1662,8 +1807,28 @@ const server = createServer(async (req, res) => {
         res.end(JSON.stringify({ ok: false, error: "Title or content required" }));
         return;
       }
+
+      // Atproto path: write a com.linkbox.matter.* record to the user's PDS.
+      if (session.did && session.accessJwt) {
+        const collection = matterTypeToCollection(matterType);
+        const record = buildMatterRecord(matterType, { title, content, metadata: matter.metadata });
+        const rkey = generateTid();
+        const writeResult = await putRecordForSession(session, collection, rkey, record);
+        if (!writeResult.ok) {
+          setHeaders(res, 502, "application/json");
+          res.end(JSON.stringify({ ok: false, error: `PDS write failed: ${writeResult.error}` }));
+          return;
+        }
+        // Write-through cache for read-your-own-writes.
+        await cachePutRecord(collection, session.did, rkey, record);
+        setHeaders(res, 200, "application/json");
+        res.end(JSON.stringify({ ok: true, uri: writeResult.uri }));
+        return;
+      }
+
+      // Legacy: append to profile.posts on disk.
       try {
-        await addPost(session.username, {
+        await addPost(session.handle, {
           title,
           content,
           createdAt: new Date().toISOString(),
@@ -1743,7 +1908,7 @@ const server = createServer(async (req, res) => {
           return;
         }
         const id = mktPath.slice(10);
-        const manifestPath = join(ROOT_DIR, "data", "boxes", session.username, "manifest.json");
+        const manifestPath = join(ROOT_DIR, "data", "boxes", session.handle, "manifest.json");
         try {
           const raw = await readFile(manifestPath, "utf-8");
           const manifest = JSON.parse(raw);
@@ -1767,9 +1932,9 @@ const server = createServer(async (req, res) => {
         }
         const id = mktPath.slice(10);
         // Remove from static catalog
-        await removeCatalogItem(session.username, id);
+        await removeCatalogItem(session.handle, id);
         // Set visibility to private in manifest (keep wasm)
-        const manifestPath = join(ROOT_DIR, "data", "boxes", session.username, "manifest.json");
+        const manifestPath = join(ROOT_DIR, "data", "boxes", session.handle, "manifest.json");
         try {
           const raw = await readFile(manifestPath, "utf-8");
           const manifest = JSON.parse(raw);
@@ -1793,9 +1958,9 @@ const server = createServer(async (req, res) => {
         }
         const id = mktPath.slice(10);
         // Remove from static catalog if published
-        await removeCatalogItem(session.username, id);
+        await removeCatalogItem(session.handle, id);
         // Remove from manifest
-        const manifestPath = join(ROOT_DIR, "data", "boxes", session.username, "manifest.json");
+        const manifestPath = join(ROOT_DIR, "data", "boxes", session.handle, "manifest.json");
         try {
           const raw = await readFile(manifestPath, "utf-8");
           const manifest = JSON.parse(raw);
@@ -1805,7 +1970,7 @@ const server = createServer(async (req, res) => {
         // Delete the wasm file
         try {
           const { unlink } = await import("node:fs/promises");
-          await unlink(join(ROOT_DIR, "data", "boxes", session.username, "actors", `${id}.wasm`));
+          await unlink(join(ROOT_DIR, "data", "boxes", session.handle, "actors", `${id}.wasm`));
         } catch { /* file may not exist */ }
         setHeaders(res, 200, "application/json");
         res.end(JSON.stringify({ ok: true }));
@@ -1826,7 +1991,7 @@ const server = createServer(async (req, res) => {
     if (url.startsWith("/subscribe/") && req.method === "POST") {
       const target = url.slice(11).split("?")[0];
       if (session && USERNAME_RE.test(target)) {
-        await subscribe(session.username, target);
+        await subscribe(session.handle, target);
         res.writeHead(302, { Location: `/@${target}` });
       } else {
         res.writeHead(302, { Location: "/login" });
@@ -1837,7 +2002,7 @@ const server = createServer(async (req, res) => {
     if (url.startsWith("/unsubscribe/") && req.method === "POST") {
       const target = url.slice(13).split("?")[0];
       if (session && USERNAME_RE.test(target)) {
-        await unsubscribe(session.username, target);
+        await unsubscribe(session.handle, target);
         res.writeHead(302, { Location: `/@${target}` });
       } else {
         res.writeHead(302, { Location: "/login" });
@@ -1910,17 +2075,16 @@ const server = createServer(async (req, res) => {
         }));
         return;
       }
-      // Agent invoke: POST /@username/agent/invoke
+      // Agent invoke: POST /@handle/agent/invoke
+      // Auth options (in priority order):
+      //   1. X-Agent-Did header + the owner has a matching permissionSet record
+      //      covering this invocation scope (atproto-native agent auth, Phase 13G)
+      //   2. Session cookie (legacy: the user invokes on their own page)
       if (path.endsWith("/agent/invoke") && req.method === "POST") {
-        const username = path.slice(0, -13); // strip "/agent/invoke"
+        const username = path.slice(0, -13);
         if (!USERNAME_RE.test(username)) {
           setHeaders(res, 404, "application/json");
           res.end(JSON.stringify({ ok: false, error: "Not found" }));
-          return;
-        }
-        if (!session) {
-          setHeaders(res, 401, "application/json");
-          res.end(JSON.stringify({ ok: false, error: "Authentication required" }));
           return;
         }
         const profile = await getProfile(username);
@@ -1929,6 +2093,43 @@ const server = createServer(async (req, res) => {
           res.end(JSON.stringify({ ok: false, error: "User not found" }));
           return;
         }
+
+        // Determine owner's DID from the resolved profile (atproto-native) or
+        // skip grant checks for legacy fixtures (no DID available).
+        const ownerDid = profile.did || null;
+        const agentDid = req.headers["x-agent-did"];
+
+        // Parse the body early so we know the actorId for scope checks.
+        const body = await readBody(req);
+        let data;
+        try { data = JSON.parse(body); } catch {
+          setHeaders(res, 400, "application/json");
+          res.end(JSON.stringify({ ok: false, error: "Invalid JSON" }));
+          return;
+        }
+        const actorId = data?.actorId;
+
+        let authorized = false;
+        if (ownerDid && agentDid && actorId) {
+          const check = await checkAgentCanInvoke({ ownerDid, agentDid, actorId });
+          if (check.ok) authorized = true;
+          else {
+            setHeaders(res, 403, "application/json");
+            res.end(JSON.stringify({ ok: false, error: check.reason }));
+            return;
+          }
+        } else if (session) {
+          authorized = true;
+        }
+
+        if (!authorized) {
+          setHeaders(res, 401, "application/json");
+          res.end(JSON.stringify({ ok: false, error: "Authentication required" }));
+          return;
+        }
+
+        // Replay the body into the downstream handler by stashing it on req.
+        req._preparsedBody = data;
         await handleAgentInvoke(req, res, username, session);
         return;
       }
@@ -1945,7 +2146,7 @@ const server = createServer(async (req, res) => {
     // File upload to box bundle
     if (url.startsWith("/upload/") && req.method === "POST") {
       const uploadUser = url.slice(8).split("?")[0];
-      if (!session || session.username !== uploadUser) {
+      if (!session || session.handle !== uploadUser) {
         setHeaders(res, 403, "text/plain; charset=utf-8");
         res.end("Forbidden");
         return;
@@ -1987,12 +2188,37 @@ const server = createServer(async (req, res) => {
   }
 });
 
+// Compile queue — wakes up per-DID on layout record changes. The edit route
+// also invokes compileForDid directly for immediate user feedback; the queue
+// serves cases where the record appears via firehose (e.g. the user edited
+// from another AppView).
+const compileFn = createCompileTarget({ getLayout: getLayoutForDid });
+const compileQueue = createCompileQueue({
+  compile: compileFn,
+  debounceMs: 250,
+  logger: console,
+});
+
+// Jetstream indexer — populates the AppView cache with com.linkbox.* and
+// app.bsky.* records. Disabled by default in dev to keep startup offline-safe;
+// set JETSTREAM=1 (or provide JETSTREAM_ENDPOINT=wss://...) to enable.
+let indexer = null;
+if (process.env.JETSTREAM === "1" || process.env.JETSTREAM_ENDPOINT) {
+  indexer = createIndexer({
+    endpoint: process.env.JETSTREAM_ENDPOINT,
+    compileQueue,
+  });
+  indexer.start().catch((err) => console.warn("[jetstream] start failed:", err.message));
+}
+
 server.listen(PORT, () => {
   console.log(`linkBox server running at http://localhost:${PORT}`);
+  if (indexer) console.log(`[jetstream] indexer enabled`);
 });
 
 process.on("SIGTERM", () => {
   console.log("SIGTERM received, shutting down...");
+  if (indexer) indexer.stop();
   server.close(() => process.exit(0));
   setTimeout(() => process.exit(0), 5000);
 });

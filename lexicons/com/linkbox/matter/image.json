@@ -1,0 +1,28 @@
+{
+  "lexicon": 1,
+  "id": "com.linkbox.matter.image",
+  "description": "An image matter. A single image with optional caption, served via the viewer's local Views.",
+  "defs": {
+    "main": {
+      "type": "record",
+      "key": "tid",
+      "record": {
+        "type": "object",
+        "required": ["image", "createdAt"],
+        "properties": {
+          "image": {
+            "type": "blob",
+            "accept": ["image/*"],
+            "maxSize": 2097152,
+            "description": "Image file (2 MB cap). JPEG/PNG/WebP/GIF."
+          },
+          "alt": { "type": "string", "maxLength": 500 },
+          "caption": { "type": "string", "maxLength": 2000 },
+          "width": { "type": "integer" },
+          "height": { "type": "integer" },
+          "createdAt": { "type": "string", "format": "datetime" }
+        }
+      }
+    }
+  }
+}

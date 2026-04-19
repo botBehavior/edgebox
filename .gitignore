@@ -13,6 +13,10 @@ data/subscriptions/
 data/layouts/
 data/marketplace/
 
+# AppView cache — firehose-derived + session storage + compiled Box cache.
+# All regenerated at runtime; nothing here is canonical user data.
+data/appview/
+
 # Per-user compiled boxes (generated at runtime)
 # System boxes (default.wasm, dist/, _dslbox.wasm, etc.) are tracked
 data/boxes/alice/
@@ -25,9 +29,23 @@ data/boxes/testuser42/
 # Claude Code local settings (may contain credentials)
 .claude/settings.local.json
 
+# Deployment docs (contains server IPs and internal paths)
+docs/deployment.md
+
 # OS files
 Thumbs.db
 .DS_Store
 
 # Node
 node_modules/
+
+# Editor / IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# Environment
+.env
+.env.*

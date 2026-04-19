@@ -1,0 +1,36 @@
+{
+  "lexicon": 1,
+  "id": "com.linkbox.agent.permissionSet",
+  "description": "A grant of scoped permissions from this account to a named external agent DID. The AppView reads these records to decide whether to accept an incoming agent.invoke call.",
+  "defs": {
+    "main": {
+      "type": "record",
+      "key": "any",
+      "record": {
+        "type": "object",
+        "required": ["agentDid", "scopes", "grantedAt"],
+        "properties": {
+          "agentDid": {
+            "type": "string",
+            "format": "did",
+            "description": "The DID of the agent being granted permission. Conventionally the rkey matches."
+          },
+          "agentName": { "type": "string", "maxLength": 200 },
+          "scopes": {
+            "type": "array",
+            "maxLength": 64,
+            "items": { "type": "string", "maxLength": 256 },
+            "description": "Scope strings, e.g. 'rpc:com.linkbox.agent.invoke?actorId=ai-chat'."
+          },
+          "grantedAt": { "type": "string", "format": "datetime" },
+          "expiresAt": {
+            "type": "string",
+            "format": "datetime",
+            "description": "Absent = no expiry. The platform may impose its own cap."
+          },
+          "note": { "type": "string", "maxLength": 500 }
+        }
+      }
+    }
+  }
+}

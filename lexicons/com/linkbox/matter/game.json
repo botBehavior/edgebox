@@ -1,0 +1,38 @@
+{
+  "lexicon": 1,
+  "id": "com.linkbox.matter.game",
+  "description": "A game result or play-event matter. Published by a game actor (e.g. tictactoe) to record an outcome that can show up in feeds.",
+  "defs": {
+    "main": {
+      "type": "record",
+      "key": "tid",
+      "record": {
+        "type": "object",
+        "required": ["gameType", "result", "createdAt"],
+        "properties": {
+          "gameType": {
+            "type": "string",
+            "maxLength": 128,
+            "description": "Actor ID or game identifier (e.g. 'tictactoe')."
+          },
+          "result": {
+            "type": "string",
+            "maxLength": 128,
+            "description": "e.g. 'win', 'loss', 'draw', 'abandoned'."
+          },
+          "opponent": {
+            "type": "string",
+            "format": "did",
+            "description": "DID of the opposing player, if any."
+          },
+          "summary": { "type": "string", "maxLength": 2000 },
+          "metadata": {
+            "type": "unknown",
+            "description": "Game-specific fields (final board state, score, moves, etc.)."
+          },
+          "createdAt": { "type": "string", "format": "datetime" }
+        }
+      }
+    }
+  }
+}

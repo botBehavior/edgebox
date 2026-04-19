@@ -1,0 +1,58 @@
+{
+  "lexicon": 1,
+  "id": "com.linkbox.actor.manifest",
+  "description": "The set of actors this user has installed into their Box. References publications by (author DID, rkey); the actor binary itself lives on the author's PDS.",
+  "defs": {
+    "main": {
+      "type": "record",
+      "key": "literal:self",
+      "record": {
+        "type": "object",
+        "required": ["actors"],
+        "properties": {
+          "actors": {
+            "type": "array",
+            "maxLength": 256,
+            "items": { "type": "ref", "ref": "#installed" }
+          },
+          "agent": { "type": "ref", "ref": "#agent" },
+          "updatedAt": { "type": "string", "format": "datetime" }
+        }
+      }
+    },
+    "installed": {
+      "type": "object",
+      "required": ["actorId", "author"],
+      "properties": {
+        "actorId": {
+          "type": "string",
+          "maxLength": 128,
+          "description": "Stable actor ID used in the Box (matches publication.actorId)."
+        },
+        "author": {
+          "type": "string",
+          "format": "did",
+          "description": "DID of the actor's publisher."
+        },
+        "publicationRkey": {
+          "type": "string",
+          "description": "rkey of the com.linkbox.actor.publication record to reference."
+        },
+        "config": {
+          "type": "unknown",
+          "description": "Per-install configuration overrides passed to the actor's init."
+        },
+        "installedAt": { "type": "string", "format": "datetime" }
+      }
+    },
+    "agent": {
+      "type": "object",
+      "description": "Abstract agent execution context — opaque state blob maintained for this user.",
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "state": { "type": "unknown" },
+        "defaults": { "type": "unknown" }
+      }
+    }
+  }
+}

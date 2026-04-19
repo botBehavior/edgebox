@@ -2,22 +2,95 @@ import { readFile, writeFile, mkdir, readdir, stat, access } from "node:fs/promi
 import { resolve } from "node:path";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
+import { resolveIdentity, getRecord as fetchRecord } from "./atproto/client.js";
+import {
+  getProfileView,
+  getDidForHandle,
+  cacheHandleMapping,
+  putRecord as cachePut,
+  rebuildProfileView,
+} from "./appview/cache.js";
+import { getBoxForIdentifier } from "./appview/boxes.js";
+import { getLayoutForIdentifier } from "./appview/layout.js";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
-const DATA_DIR = process.env.DATA_DIR || join(__dirname, "..", "data");
 
-/**
- * Read a user's profile data from disk.
- * @param {string} username
- * @returns {Promise<Object|null>} Parsed profile object, or null if not found
- */
-export async function getProfile(username) {
+// Resolved lazily so tests can override via DATA_DIR.
+function dataDir() {
+  return process.env.DATA_DIR || join(__dirname, "..", "data");
+}
+
+// Reads a user's profile, preferring the atproto AppView cache and falling
+// back to a live PDS fetch, then finally to the legacy data/profiles/*.json
+// fixture (still present for pre-atproto test accounts).
+//
+// Returns the Box-host shape: { username, displayName, bio, avatarUrl, posts, links }
+// so downstream consumers (SSR, FeedBox) don't need to change in 13C.
+export async function getProfile(identifier) {
+  // Phase 13C path: treat identifier as an atproto handle.
+  const atprotoProfile = await fetchProfileFromAtproto(identifier);
+  if (atprotoProfile) return atprotoProfile;
+
+  // Legacy fallback for pre-atproto fixtures (alice, dist, govspiders, ...).
   try {
-    const raw = await readFile(join(DATA_DIR, "profiles", `${username}.json`), "utf-8");
+    const raw = await readFile(join(dataDir(), "profiles", `${identifier}.json`), "utf-8");
     return JSON.parse(raw);
   } catch {
     return null;
   }
+}
+
+async function fetchProfileFromAtproto(handle) {
+  if (!handle || !handle.includes(".")) return null; // not a handle, skip atproto path
+
+  let did = await getDidForHandle(handle);
+  let pdsUrl = null;
+  if (!did) {
+    const ident = await resolveIdentity(handle);
+    if (!ident) return null;
+    did = ident.did;
+    pdsUrl = ident.pdsUrl;
+    await cacheHandleMapping(handle, did);
+  }
+
+  // Prefer the AppView's merged profile view (firehose-populated).
+  let view = await getProfileView(did);
+
+  if (!view) {
+    // Not indexed yet — live fetch from PDS, populate cache.
+    if (!pdsUrl) {
+      const ident = await resolveIdentity(handle);
+      if (!ident) return null;
+      pdsUrl = ident.pdsUrl;
+    }
+    const bsky = await fetchRecord(pdsUrl, did, "app.bsky.actor.profile", "self");
+    const linkbox = await fetchRecord(pdsUrl, did, "com.linkbox.profile", "self");
+    if (!bsky && !linkbox) return null;
+    if (bsky) await cachePut("app.bsky.actor.profile", did, "self", bsky);
+    if (linkbox) await cachePut("com.linkbox.profile", did, "self", linkbox);
+    view = await rebuildProfileView(did, handle);
+    if (!view) return null;
+  }
+
+  // Keep legacy posts reading from disk until Phase 13E moves matter to records.
+  let posts = [];
+  try {
+    const legacy = await readFile(join(dataDir(), "profiles", `${handle}.json`), "utf-8");
+    const parsed = JSON.parse(legacy);
+    posts = parsed.posts || [];
+  } catch {
+    // no legacy posts; leave empty
+  }
+
+  return {
+    username: handle,
+    did,
+    displayName: view.displayName || handle,
+    bio: view.description || "",
+    avatarUrl: view.avatarRef ? `/box-assets/${encodeURIComponent(handle)}/avatar` : "",
+    posts,
+    links: view.links || [],
+  };
 }
 
 /**
@@ -31,13 +104,10 @@ export async function getProfile(username) {
  * @param {string} username
  * @returns {Promise<Object|null>} Parsed layout object, or null if not found
  */
-export async function getLayout(username) {
-  try {
-    const raw = await readFile(join(DATA_DIR, "layouts", `${username}.json`), "utf-8");
-    return JSON.parse(raw);
-  } catch {
-    return null;
-  }
+// Reads the layout for an identifier. Prefers the atproto-sourced cache
+// (com.linkbox.box.layout record) and falls back to legacy data/layouts/*.json.
+export async function getLayout(identifier) {
+  return getLayoutForIdentifier(identifier);
 }
 
 /**
@@ -46,18 +116,18 @@ export async function getLayout(username) {
  * @param {Object} layoutSpec
  */
 export async function saveLayout(username, layoutSpec) {
-  await mkdir(join(DATA_DIR, "layouts"), { recursive: true });
+  await mkdir(join(dataDir(), "layouts"), { recursive: true });
   await writeFile(
-    join(DATA_DIR, "layouts", `${username}.json`),
+    join(dataDir(), "layouts", `${username}.json`),
     JSON.stringify(layoutSpec, null, 2),
     "utf-8"
   );
 }
 
 export async function saveProfile(username, profileData) {
-  await mkdir(join(DATA_DIR, "profiles"), { recursive: true });
+  await mkdir(join(dataDir(), "profiles"), { recursive: true });
   await writeFile(
-    join(DATA_DIR, "profiles", `${username}.json`),
+    join(dataDir(), "profiles", `${username}.json`),
     JSON.stringify(profileData, null, 2),
     "utf-8"
   );
@@ -65,7 +135,7 @@ export async function saveProfile(username, profileData) {
 
 export async function getUser(username) {
   try {
-    const raw = await readFile(join(DATA_DIR, "users", `${username}.json`), "utf-8");
+    const raw = await readFile(join(dataDir(), "users", `${username}.json`), "utf-8");
     return JSON.parse(raw);
   } catch {
     return null;
@@ -73,9 +143,9 @@ export async function getUser(username) {
 }
 
 export async function saveUser(username, userData) {
-  await mkdir(join(DATA_DIR, "users"), { recursive: true });
+  await mkdir(join(dataDir(), "users"), { recursive: true });
   await writeFile(
-    join(DATA_DIR, "users", `${username}.json`),
+    join(dataDir(), "users", `${username}.json`),
     JSON.stringify(userData, null, 2),
     "utf-8"
   );
@@ -83,7 +153,7 @@ export async function saveUser(username, userData) {
 
 export async function listProfiles() {
   try {
-    const dir = join(DATA_DIR, "profiles");
+    const dir = join(dataDir(), "profiles");
     const files = await readdir(dir);
     const profiles = [];
     for (const file of files) {
@@ -109,7 +179,7 @@ export async function addPost(username, post) {
 
 export async function getSubscriptions(username) {
   try {
-    const raw = await readFile(join(DATA_DIR, "subscriptions", `${username}.json`), "utf-8");
+    const raw = await readFile(join(dataDir(), "subscriptions", `${username}.json`), "utf-8");
     return JSON.parse(raw);
   } catch {
     return [];
@@ -117,9 +187,9 @@ export async function getSubscriptions(username) {
 }
 
 export async function saveSubscriptions(username, list) {
-  await mkdir(join(DATA_DIR, "subscriptions"), { recursive: true });
+  await mkdir(join(dataDir(), "subscriptions"), { recursive: true });
   await writeFile(
-    join(DATA_DIR, "subscriptions", `${username}.json`),
+    join(dataDir(), "subscriptions", `${username}.json`),
     JSON.stringify(list, null, 2),
     "utf-8"
   );
@@ -159,33 +229,21 @@ export async function getAggregatedFeed(username) {
   return posts.slice(0, 50);
 }
 
-export async function getBox(username) {
-  // Try bundle format first (directory with box.wasm)
-  try {
-    return await readFile(join(DATA_DIR, "boxes", username, "box.wasm"));
-  } catch { /* not a bundle */ }
-  // Fall back to single file format
-  try {
-    return await readFile(join(DATA_DIR, "boxes", `${username}.wasm`));
-  } catch { /* not found */ }
-  // Fall back to default (bundle then single file)
-  try {
-    return await readFile(join(DATA_DIR, "boxes", "default", "box.wasm"));
-  } catch { /* no default bundle */ }
-  try {
-    return await readFile(join(DATA_DIR, "boxes", "default.wasm"));
-  } catch {
-    return null;
-  }
+// Resolves to the Box binary for an identifier, preferring the atproto AppView
+// cache (keyed by DID) and falling back through legacy paths and the default.
+export async function getBox(identifier) {
+  return getBoxForIdentifier(identifier);
 }
 
 // --- Marketplace ---
 
-const MARKETPLACE_DIR = join(DATA_DIR, "marketplace");
+function marketplaceDir() {
+  return join(dataDir(), "marketplace");
+}
 
 export async function getCatalog() {
   try {
-    const raw = await readFile(join(MARKETPLACE_DIR, "_catalog.json"), "utf-8");
+    const raw = await readFile(join(marketplaceDir(), "_catalog.json"), "utf-8");
     const parsed = JSON.parse(raw);
     // Handle both array format and {items:[]} format
     if (Array.isArray(parsed)) return { items: parsed };
@@ -196,9 +254,9 @@ export async function getCatalog() {
 }
 
 export async function saveCatalog(catalog) {
-  await mkdir(MARKETPLACE_DIR, { recursive: true });
+  await mkdir(marketplaceDir(), { recursive: true });
   await writeFile(
-    join(MARKETPLACE_DIR, "_catalog.json"),
+    join(marketplaceDir(), "_catalog.json"),
     JSON.stringify(catalog, null, 2),
     "utf-8"
   );
@@ -228,27 +286,27 @@ export async function removeCatalogItem(author, id) {
   // Also delete the wasm file
   try {
     const { unlink } = await import("node:fs/promises");
-    await unlink(join(MARKETPLACE_DIR, "actors", `${author}_${id}.wasm`));
+    await unlink(join(marketplaceDir(), "actors", `${author}_${id}.wasm`));
   } catch { /* file may not exist */ }
   return catalog;
 }
 
 export async function getMarketplaceWasm(author, id) {
   try {
-    return await readFile(join(MARKETPLACE_DIR, "actors", `${author}_${id}.wasm`));
+    return await readFile(join(marketplaceDir(), "actors", `${author}_${id}.wasm`));
   } catch {
     return null;
   }
 }
 
 export async function saveMarketplaceWasm(author, id, buffer) {
-  await mkdir(join(MARKETPLACE_DIR, "actors"), { recursive: true });
-  await writeFile(join(MARKETPLACE_DIR, "actors", `${author}_${id}.wasm`), buffer);
+  await mkdir(join(marketplaceDir(), "actors"), { recursive: true });
+  await writeFile(join(marketplaceDir(), "actors", `${author}_${id}.wasm`), buffer);
 }
 
 export async function getUserActorIds(username) {
   try {
-    const raw = await readFile(join(DATA_DIR, "boxes", username, "manifest.json"), "utf-8");
+    const raw = await readFile(join(dataDir(), "boxes", username, "manifest.json"), "utf-8");
     const manifest = JSON.parse(raw);
     return (manifest.actors || []).map((a) => a.id);
   } catch {
@@ -258,7 +316,7 @@ export async function getUserActorIds(username) {
 
 export async function getUserManifest(username) {
   try {
-    const raw = await readFile(join(DATA_DIR, "boxes", username, "manifest.json"), "utf-8");
+    const raw = await readFile(join(dataDir(), "boxes", username, "manifest.json"), "utf-8");
     return JSON.parse(raw);
   } catch {
     return { wasm: "box.wasm", assets: [], actors: [] };
@@ -268,7 +326,7 @@ export async function getUserManifest(username) {
 export async function getAssetPath(username, assetPath) {
   // Prevent path traversal
   if (!assetPath || assetPath.includes("..")) return null;
-  const boxDir = join(DATA_DIR, "boxes", username);
+  const boxDir = join(dataDir(), "boxes", username);
   const fullPath = resolve(boxDir, assetPath);
   // Ensure resolved path is within the box directory
   if (!fullPath.startsWith(resolve(boxDir))) return null;

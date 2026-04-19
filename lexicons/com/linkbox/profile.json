@@ -1,0 +1,38 @@
+{
+  "lexicon": 1,
+  "id": "com.linkbox.profile",
+  "description": "linkBox-specific profile extensions on top of app.bsky.actor.profile. Holds the link list and presentation-layer customizations that don't fit Bluesky's profile record.",
+  "defs": {
+    "main": {
+      "type": "record",
+      "key": "literal:self",
+      "record": {
+        "type": "object",
+        "properties": {
+          "links": {
+            "type": "array",
+            "maxLength": 32,
+            "items": { "type": "ref", "ref": "#link" }
+          },
+          "accentColor": {
+            "type": "string",
+            "description": "Hex color (e.g. '#ff6600') applied across this user's Box chrome."
+          },
+          "themePreset": {
+            "type": "string",
+            "knownValues": ["light", "dark", "warm", "neon", "minimal"]
+          },
+          "updatedAt": { "type": "string", "format": "datetime" }
+        }
+      }
+    },
+    "link": {
+      "type": "object",
+      "required": ["label", "url"],
+      "properties": {
+        "label": { "type": "string", "maxLength": 100 },
+        "url": { "type": "string", "format": "uri", "maxLength": 2048 }
+      }
+    }
+  }
+}

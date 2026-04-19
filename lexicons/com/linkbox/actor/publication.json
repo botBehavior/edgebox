@@ -1,0 +1,81 @@
+{
+  "lexicon": 1,
+  "id": "com.linkbox.actor.publication",
+  "description": "An actor published to the linkBox marketplace by this account. The Wasm binary is attached as a blob; metadata describes capability (emits/consumes) and skills for agent discovery.",
+  "defs": {
+    "main": {
+      "type": "record",
+      "key": "any",
+      "record": {
+        "type": "object",
+        "required": ["actorId", "name", "wasm", "class", "publishedAt"],
+        "properties": {
+          "actorId": {
+            "type": "string",
+            "maxLength": 128,
+            "description": "Human-readable stable ID (unique per author). Usually matches the rkey."
+          },
+          "name": { "type": "string", "maxLength": 200 },
+          "description": { "type": "string", "maxLength": 2000 },
+          "tags": {
+            "type": "array",
+            "maxLength": 32,
+            "items": { "type": "string", "maxLength": 64 }
+          },
+          "wasm": {
+            "type": "blob",
+            "accept": ["application/wasm"],
+            "maxSize": 524288
+          },
+          "size": { "type": "integer", "description": "Byte size of the Wasm binary." },
+          "class": {
+            "type": "string",
+            "knownValues": ["actor", "micro-actor", "agent-surface"]
+          },
+          "emits": {
+            "type": "array",
+            "items": { "type": "string", "maxLength": 128 }
+          },
+          "consumes": {
+            "type": "array",
+            "items": { "type": "string", "maxLength": 128 }
+          },
+          "autonomy": { "type": "unknown" },
+          "requires": { "type": "unknown" },
+          "renderMode": {
+            "type": "string",
+            "knownValues": ["standard", "dual", "owner-only"]
+          },
+          "skills": {
+            "type": "array",
+            "items": { "type": "ref", "ref": "#skill" }
+          },
+          "stateSummary": { "type": "string", "maxLength": 500 },
+          "visibility": {
+            "type": "string",
+            "knownValues": ["public", "private", "subscribers"]
+          },
+          "version": { "type": "string", "maxLength": 32 },
+          "publishedAt": { "type": "string", "format": "datetime" }
+        }
+      }
+    },
+    "skill": {
+      "type": "object",
+      "required": ["name", "description"],
+      "properties": {
+        "name": { "type": "string", "maxLength": 128 },
+        "description": { "type": "string", "maxLength": 1000 },
+        "params": {
+          "type": "unknown",
+          "description": "Map of param name to description, e.g. {\"cell\": \"0-8, left-to-right top-to-bottom\"}."
+        },
+        "event": {
+          "type": "unknown",
+          "description": "Event template with {param} placeholders the platform substitutes before dispatch."
+        },
+        "returns": { "type": "string", "maxLength": 1000 }
+      }
+    }
+  }
+}

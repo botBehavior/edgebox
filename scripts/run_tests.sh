@@ -22,6 +22,28 @@ run_test() {
 echo "=== linkBox Full Test Suite ==="
 
 # =============================================================================
+# Phase 13: atproto Unit Tests (Tier 1)
+# =============================================================================
+echo ""
+echo "--- Phase 13: atproto Unit Tests ---"
+cd "$ROOT_DIR"
+UNIT_OUT=$(npm run test:unit 2>&1)
+UNIT_STATUS=$?
+UNIT_PASS=$(echo "$UNIT_OUT" | grep -oE "ℹ pass [0-9]+" | awk '{print $NF}')
+UNIT_FAIL=$(echo "$UNIT_OUT" | grep -oE "ℹ fail [0-9]+" | awk '{print $NF}')
+UNIT_PASS=${UNIT_PASS:-0}
+UNIT_FAIL=${UNIT_FAIL:-0}
+if [ "$UNIT_STATUS" -eq 0 ] && [ "$UNIT_FAIL" -eq 0 ]; then
+  echo "  [PASS] atproto unit tests ($UNIT_PASS subtests)"
+  PASS=$((PASS + UNIT_PASS))
+else
+  echo "  [FAIL] atproto unit tests ($UNIT_PASS passed, $UNIT_FAIL failed)"
+  echo "$UNIT_OUT" | grep -E "^✖" | head -20
+  PASS=$((PASS + UNIT_PASS))
+  FAIL=$((FAIL + UNIT_FAIL))
+fi
+
+# =============================================================================
 # Phase 1: Build + Box Execution
 # =============================================================================
 
@@ -281,8 +303,8 @@ run_test "SSR HTML contains display name, posts, and links" $SSR_CONTENT_OK
 echo "Test 14: Browser bootstrap"
 BOOTSTRAP_OK=0
 
-echo "$SSR_OUTPUT" | grep -q "linkbox-root" || BOOTSTRAP_OK=1
-echo "$SSR_OUTPUT" | grep -q "linkbox-data" || BOOTSTRAP_OK=1
+echo "$SSR_OUTPUT" | grep -q "edgebox-root" || BOOTSTRAP_OK=1
+echo "$SSR_OUTPUT" | grep -q "edgebox-data" || BOOTSTRAP_OK=1
 echo "$SSR_OUTPUT" | grep -q "browser_runner.js" || BOOTSTRAP_OK=1
 
 run_test "SSR page includes browser runner bootstrap" $BOOTSTRAP_OK
@@ -807,7 +829,7 @@ fi
 echo "Test 47: Nav bar"
 NAV_HTML=$(curl -s http://localhost:$PORT/@alice 2>/dev/null)
 NAV_OK=0
-echo "$NAV_HTML" | grep -q 'id="linkbox-nav"' || NAV_OK=1
+echo "$NAV_HTML" | grep -q 'id="edgebox-nav"' || NAV_OK=1
 run_test "Nav bar present on profile page" $NAV_OK
 
 # --- Test 48: SPA shell on login ---
@@ -1001,7 +1023,7 @@ node -e "
     bio: 'Designer, developer, and digital creator. Building things that matter.',
     avatarUrl: 'https://example.com/avatars/alice.jpg',
     posts: [
-      { title: 'Hello World', content: 'This is my first post on linkBox. Excited to build something new.', createdAt: '2026-04-01' },
+      { title: 'Hello World', content: 'This is my first post on edgeBox. Excited to build something new.', createdAt: '2026-04-01' },
       { title: 'On WebAssembly', content: 'Wasm enables a new class of user-generated software that was previously impossible.', createdAt: '2026-03-28' }
     ],
     links: [
@@ -1393,7 +1415,7 @@ node -e "
     bio: 'Designer, developer, and digital creator. Building things that matter.',
     avatarUrl: 'https://example.com/avatars/alice.jpg',
     posts: [
-      { title: 'Hello World', content: 'This is my first post on linkBox. Excited to build something new.', createdAt: '2026-04-01' },
+      { title: 'Hello World', content: 'This is my first post on edgeBox. Excited to build something new.', createdAt: '2026-04-01' },
       { title: 'On WebAssembly', content: 'Wasm enables a new class of user-generated software that was previously impossible.', createdAt: '2026-03-28' }
     ],
     links: [
@@ -1891,8 +1913,8 @@ run_test "Seed request requires auth (401)" $?
 # --- Test 127: User data embedded when authenticated ---
 echo "Test 127: User data embed"
 AUTH_PAGE=$(curl -s -H "Cookie: session=$SESSION_COOKIE" http://localhost:$PORT/@alice 2>/dev/null)
-echo "$AUTH_PAGE" | grep -q 'linkbox-user'
-run_test "Authenticated pages embed linkbox-user data" $?
+echo "$AUTH_PAGE" | grep -q 'edgebox-user'
+run_test "Authenticated pages embed edgebox-user data" $?
 
 # --- Test 128: dist user exists ---
 echo "Test 128: dist user"
@@ -2240,11 +2262,11 @@ node --input-type=module -e "
   import { createActor } from './runner/actor_runtime.js';
   const bytes = await readFile('data/boxes/dist/actors/prompt.wasm');
   const actor = await createActor(bytes, JSON.stringify({ username: 'alice', pageOwner: 'alice' }));
-  actor.update(JSON.stringify({ type: 'input', field: 'prompt', value: 'What is linkBox?' }));
+  actor.update(JSON.stringify({ type: 'input', field: 'prompt', value: 'What is edgeBox?' }));
   const r = actor.update(JSON.stringify({ type: 'click', target: 'submit' }));
   const cmd = r.commands.find(c => c.type === 'inference.complete');
   if (!cmd) process.exit(1);
-  if (cmd.prompt !== 'What is linkBox?') process.exit(1);
+  if (cmd.prompt !== 'What is edgeBox?') process.exit(1);
   if (!cmd.requestId) process.exit(1);
 " 2>/dev/null
 run_test "Prompt actor emits inference.complete with prompt and requestId" $?
@@ -2436,10 +2458,10 @@ node --input-type=module -e "
   const actor = await createActor(bytes, JSON.stringify({ username: 'alice', pageOwner: 'alice' }));
   actor.update(JSON.stringify({ type: 'click', target: 'consent' }));
   actor.update(JSON.stringify({ type: 'inference.status', status: 'ready' }));
-  const r = actor.update(JSON.stringify({ type: 'agent.directive', instruction: 'Explain linkBox' }));
+  const r = actor.update(JSON.stringify({ type: 'agent.directive', instruction: 'Explain edgeBox' }));
   const cmd = r.commands.find(c => c.type === 'inference.complete');
   if (!cmd) process.exit(1);
-  const userMsg = cmd.messages.find(m => m.content === 'Explain linkBox');
+  const userMsg = cmd.messages.find(m => m.content === 'Explain edgeBox');
   if (!userMsg) process.exit(1);
 " 2>/dev/null
 run_test "AI Chat accepts agent.directive as user message and triggers inference" $?
@@ -2697,7 +2719,7 @@ rm -f "$ROOT_DIR/.test_manifest_tmp"
 # --- Test 191: getUserData includes skills ---
 echo "Test 191: getUserData skills passthrough"
 cd "$ROOT_DIR"
-SKILL_COOKIE="/tmp/linkbox_skill_cookie_$$"
+SKILL_COOKIE="/tmp/edgebox_skill_cookie_$$"
 curl -s -c "$SKILL_COOKIE" -X POST -H "Content-Type: application/json" \
   -d '{"username":"dist","password":"dist"}' http://localhost:$PORT/api/auth/login > /dev/null 2>/dev/null
 DIST_PAGE=$(curl -s -b "$SKILL_COOKIE" http://localhost:$PORT/@dist 2>/dev/null)
@@ -2705,7 +2727,7 @@ echo "$DIST_PAGE" | node --input-type=module -e "
   let data = '';
   process.stdin.on('data', c => data += c);
   process.stdin.on('end', () => {
-    const match = data.match(/id=\"linkbox-user\"[^>]*>([^<]+)/);
+    const match = data.match(/id=\"edgebox-user\"[^>]*>([^<]+)/);
     if (!match) process.exit(1);
     const userData = JSON.parse(match[1]);
     const ttt = userData.actors.find(a => a.id === 'tictactoe');
@@ -3414,7 +3436,7 @@ run_test "Existing actors work unchanged alongside new agent framework" $?
 # --- Test 227: Actor search overlay in DSLBox editor ---
 echo "Test 227: DSLBox actor search"
 cd "$ROOT_DIR"
-SKILL_COOKIE_227="/tmp/linkbox_dsl_cookie_$$"
+SKILL_COOKIE_227="/tmp/edgebox_dsl_cookie_$$"
 curl -s -c "$SKILL_COOKIE_227" -X POST -H "Content-Type: application/json" \
   -d '{"username":"alice","password":"alice123"}' http://localhost:$PORT/api/auth/login > /dev/null 2>/dev/null
 EDITOR_HTML=$(curl -s -b "$SKILL_COOKIE_227" http://localhost:$PORT/@alice/edit 2>/dev/null)

@@ -17,7 +17,7 @@ export function renderNav(session, currentPath) {
     `<a href="/feed"${isActive("/feed")}>Feed</a>`;
 
   if (session) {
-    const u = escapeHtml(session.username);
+    const u = escapeHtml(session.handle);
     links = `<a href="/@${u}"${isActive("/@" + u)}>My Box</a>` +
       `<a href="/@${u}/edit"${isActive("/@" + u + "/edit")}>Edit</a>` +
       links +
@@ -30,5 +30,5 @@ export function renderNav(session, currentPath) {
       `<a href="/login"${isActive("/login")}>Log in</a>`;
   }
 
-  return `<nav id="linkbox-nav"><a href="/" class="lb-brand">linkBox</a>${links}</nav>`;
+  return `<nav id="edgebox-nav"><a href="/" class="lb-brand">linkBox</a>${links}</nav>`;
 }

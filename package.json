@@ -1,5 +1,5 @@
 {
-  "name": "linkbox",
+  "name": "edgebox",
   "version": "0.1.0",
   "type": "module",
   "description": "User-generated WebAssembly execution platform",
@@ -7,9 +7,15 @@
     "start": "node server/index.js",
     "build": "bash scripts/build_box.sh",
     "test": "bash scripts/run_tests.sh",
-    "check": "bash scripts/check_prereqs.sh"
+    "test:unit": "node --test --test-reporter=spec \"tests/**/*.test.js\"",
+    "check": "bash scripts/check_prereqs.sh",
+    "dev-pds:up": "bash deploy/dev-pds/up.sh",
+    "dev-pds:seed": "node scripts/seed_dev_pds.js"
   },
   "engines": {
     "node": ">=18.0.0"
+  },
+  "dependencies": {
+    "@atproto/api": "^0.13.0"
   }
 }

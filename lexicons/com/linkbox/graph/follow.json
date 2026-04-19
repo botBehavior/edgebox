@@ -1,0 +1,23 @@
+{
+  "lexicon": 1,
+  "id": "com.linkbox.graph.follow",
+  "description": "A linkBox-specific follow relationship. Used in addition to app.bsky.graph.follow — the effective feed graph is the union of the two. Lets users follow linkBox-specific actors/bots without polluting their Bluesky follow list.",
+  "defs": {
+    "main": {
+      "type": "record",
+      "key": "tid",
+      "record": {
+        "type": "object",
+        "required": ["subject", "createdAt"],
+        "properties": {
+          "subject": {
+            "type": "string",
+            "format": "did",
+            "description": "The DID being followed."
+          },
+          "createdAt": { "type": "string", "format": "datetime" }
+        }
+      }
+    }
+  }
+}
