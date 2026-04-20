@@ -184,19 +184,33 @@ async function initActors(container) {
   const mounts = container.querySelectorAll("[data-actor]");
   const deferredCommands = []; // Commands deferred until all actors loaded
 
+  if (mounts.length === 0) {
+    console.info("[linkbox] initActors: no actor mounts found on this page. " +
+      "If you expected an actor, add it to your layout via /@handle/edit.");
+  } else {
+    console.info(`[linkbox] initActors: ${mounts.length} mount(s) found:`,
+      Array.from(mounts).map((el) => ({
+        actorId: el.getAttribute("data-actor"),
+        user: el.getAttribute("data-actor-user"),
+      })));
+  }
+
   for (const el of mounts) {
     const actorId = el.getAttribute("data-actor");
     const rawConfig = el.getAttribute("data-actor-config") || "{}";
     const user = el.getAttribute("data-actor-user") || "";
 
-    if (!actorId || !user) continue;
+    if (!actorId || !user) {
+      console.warn(`[linkbox] skipping actor mount — missing id or user`, { actorId, user });
+      continue;
+    }
 
     try {
-      // Enrich config with viewer's username (from linkbox-data or nav)
+      // Enrich config with viewer's username (from edgebox-data or nav)
       let config;
       try { config = JSON.parse(rawConfig); } catch { config = {}; }
       // Try to get viewer username from the page's data block
-      const dataEl = document.getElementById("linkbox-data");
+      const dataEl = document.getElementById("edgebox-data");
       if (dataEl) {
         try {
           const pageData = JSON.parse(dataEl.textContent);
@@ -205,13 +219,13 @@ async function initActors(container) {
         } catch {}
       }
       // Also try nav bar for logged-in username
-      const navUser = document.querySelector("#linkbox-nav span[style*='color:#aaa']");
+      const navUser = document.querySelector("#edgebox-nav span[style*='color:#aaa']");
       if (navUser && navUser.textContent.startsWith("@")) {
         config.username = navUser.textContent.slice(1);
       }
 
       // Include skills metadata from manifest for agent-reason directory
-      const userEl = document.getElementById("linkbox-user");
+      const userEl = document.getElementById("edgebox-user");
       let actorConsumes = [];
       let actorAutonomy = {};
       if (userEl) {
@@ -239,7 +253,8 @@ async function initActors(container) {
       const wasmUrl = `/box-assets/${user}/actors/${actorId}.wasm?v=${Date.now()}`;
       const resp = await fetch(wasmUrl);
       if (!resp.ok) {
-        el.innerHTML = `<div style="color:#dc2626;font-size:0.85rem">Actor "${actorId}" not found</div>`;
+        console.warn(`[linkbox] actor wasm fetch failed`, { actorId, user, wasmUrl, status: resp.status });
+        el.innerHTML = `<div style="color:#dc2626;font-size:0.85rem;padding:0.5rem">Actor "${actorId}" failed to load (HTTP ${resp.status} from ${wasmUrl})</div>`;
         continue;
       }
       const wasmBytes = await resp.arrayBuffer();
@@ -248,6 +263,14 @@ async function initActors(container) {
       const instance = await createActor(wasmBytes, configJson);
       const result = instance.render();
       el.innerHTML = result.html;
+      // Diagnose "invisible" renders — agent-core returns <div></div> when
+      // is_owner is false; call it out so the owner knows it's loading but
+      // suppressed.
+      const trimmed = (result.html || "").replace(/<div><\/div>/g, "").trim();
+      if (trimmed.length === 0) {
+        console.info(`[linkbox] actor "${actorId}" rendered empty content. ` +
+          `For agent-core this usually means is_owner is false — config.username=${JSON.stringify(config.username)}, config.pageOwner=${JSON.stringify(config.pageOwner)}.`);
+      }
 
       // Defer actor.invoke commands until all actors are loaded (avoids mount-order race)
       const immediateCommands = [];
@@ -462,7 +485,7 @@ function executeCommand(cmd, actorInstance, actorEl) {
               }
             }
           } else {
-            console.warn(`[linkbox] actor.invoke target "${cmd.targetActor}" not found`);
+            console.warn(`[edgebox] actor.invoke target "${cmd.targetActor}" not found`);
             if (cmd.toolCallId) {
               dispatchPlatformEvent({
                 type: "agent.tool.result",
@@ -780,11 +803,11 @@ function dispatchPlatformEvent(event) {
       entry.element.innerHTML = result.html;
       processCommands(result.commands, entry.instance, entry.element, entry.autonomy);
     } catch (e) {
-      console.warn(`[linkbox] Actor ${entry.actorId} failed on ${event.type}:`, e.message);
+      console.warn(`[edgebox] Actor ${entry.actorId} failed on ${event.type}:`, e.message);
     }
   }
   if (delivered === 0 && event.type.startsWith("agent.")) {
-    console.warn(`[linkbox] Event ${event.type} had no consumers`);
+    console.warn(`[edgebox] Event ${event.type} had no consumers`);
   }
 }
 
