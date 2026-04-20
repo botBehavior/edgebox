@@ -50,6 +50,25 @@ pub struct Post {
     pub embeds: Vec<Embed>,
     #[serde(default)]
     pub author: Option<AuthorRef>,
+    // Interaction state (sourced from Bluesky AppView hydration).
+    #[serde(default)]
+    pub uri: Option<String>,
+    #[serde(default)]
+    pub cid: Option<String>,
+    #[serde(default)]
+    pub like_count: u32,
+    #[serde(default)]
+    pub repost_count: u32,
+    #[serde(default)]
+    pub reply_count: u32,
+    #[serde(default)]
+    pub viewer_like_uri: Option<String>,
+    #[serde(default)]
+    pub viewer_repost_uri: Option<String>,
+    // Set when this feed item is a repost — the original post's content/author
+    // stays in the regular fields; repostedBy is the account that reposted.
+    #[serde(default)]
+    pub reposted_by: Option<AuthorRef>,
 }
 
 #[derive(Deserialize, Default, Clone)]
@@ -88,6 +107,12 @@ pub struct Embed {
     pub uri: Option<String>, // for quote
     #[serde(default)]
     pub cid: Option<String>,
+    // Hydrated quote fields — populated when Bluesky's AppView resolves
+    // embed.record into a viewable post. Empty means "link-only quote".
+    #[serde(default)]
+    pub quoted_text: Option<String>,
+    #[serde(default)]
+    pub quoted_author: Option<AuthorRef>,
 }
 
 #[derive(Deserialize, Default, Clone)]

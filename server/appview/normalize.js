@@ -11,7 +11,10 @@ const BSKY_BLOB_XRPC = "com.atproto.sync.getBlob";
 //   authorDid    — required for resolving image blob URLs
 //   pdsUrl       — the author's PDS, for building blob URLs
 //   author       — { did, handle, displayName, avatarUrl } for the AuthorRef
-export function normalizeBlueskyPost(record, { authorDid, pdsUrl, author } = {}) {
+//   uri          — the at:// uri of this post (needed for interaction writes)
+//   hydration    — optional postView from app.bsky.feed.getPosts, adds counts
+//                  + viewer state + inline-hydrated quoted records
+export function normalizeBlueskyPost(record, { authorDid, pdsUrl, author, uri, cid, hydration } = {}) {
   const content = record?.text || "";
   const createdAt = record?.createdAt || "";
 
@@ -23,14 +26,102 @@ export function normalizeBlueskyPost(record, { authorDid, pdsUrl, author } = {})
 
   const embeds = translateEmbed(record?.embed, { authorDid, pdsUrl });
 
+  // Hydration overlay: enrich embeds with hydrated quoted post content; attach
+  // counts + viewer state. Hydration data comes from app.bsky.feed.getPosts.
+  let likeCount = 0, repostCount = 0, replyCount = 0;
+  let viewerLikeUri = null, viewerRepostUri = null;
+  let hydratedAuthor = null;
+  if (hydration) {
+    likeCount = hydration.likeCount || 0;
+    repostCount = hydration.repostCount || 0;
+    replyCount = hydration.replyCount || 0;
+    viewerLikeUri = hydration.viewer?.like || null;
+    viewerRepostUri = hydration.viewer?.repost || null;
+    if (hydration.author) {
+      hydratedAuthor = {
+        did: hydration.author.did,
+        handle: hydration.author.handle,
+        displayName: hydration.author.displayName || null,
+        avatarUrl: hydration.author.avatar || null,
+      };
+    }
+    // Inline hydration for quoted records — replace the bare quote embed with
+    // a fuller one containing the quoted post's author + text.
+    for (let i = 0; i < embeds.length; i++) {
+      if (embeds[i].type === "quote") {
+        const q = hydratedQuoteFrom(hydration.embed);
+        if (q) embeds[i] = q;
+      }
+    }
+    // If the raw record didn't have an embed but hydration does (happens with
+    // quote+media embeds unwrapping), add from hydration.
+    if (embeds.length === 0 && hydration.embed) {
+      const q = hydratedQuoteFrom(hydration.embed);
+      if (q) embeds.push(q);
+    }
+  }
+
   return {
     title: "",
     content,
     createdAt,
     facets,
     embeds,
-    author: author || null,
+    author: hydratedAuthor || author || null,
     postType: "bsky-post",
+    uri: uri || null,
+    cid: cid || null,
+    likeCount,
+    repostCount,
+    replyCount,
+    viewerLikeUri,
+    viewerRepostUri,
+  };
+}
+
+function hydratedQuoteFrom(embed) {
+  if (!embed) return null;
+  // Single record embed — the quote IS the embed.
+  if (embed.$type === "app.bsky.embed.record#view") {
+    const rec = embed.record;
+    if (!rec) return null;
+    return quoteFromEmbedRecord(rec);
+  }
+  // Record-with-media — quoted post plus attached images.
+  if (embed.$type === "app.bsky.embed.recordWithMedia#view") {
+    const rec = embed.record?.record;
+    if (!rec) return null;
+    return quoteFromEmbedRecord(rec);
+  }
+  return null;
+}
+
+function quoteFromEmbedRecord(rec) {
+  // Not a post (could be a feed gen, list, etc.) — skip inline render.
+  if (!rec.value && !rec.record) {
+    return {
+      type: "quote",
+      uri: rec.uri || "",
+      cid: rec.cid || "",
+      quotedText: "",
+      quotedAuthor: null,
+    };
+  }
+  const value = rec.value || rec.record?.value || rec.record || {};
+  const author = rec.author
+    ? {
+        did: rec.author.did,
+        handle: rec.author.handle,
+        displayName: rec.author.displayName || null,
+        avatarUrl: rec.author.avatar || null,
+      }
+    : null;
+  return {
+    type: "quote",
+    uri: rec.uri || "",
+    cid: rec.cid || "",
+    quotedText: value.text || "",
+    quotedAuthor: author,
   };
 }
 

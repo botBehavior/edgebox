@@ -114,7 +114,61 @@ button:focus-visible,a:focus-visible,input:focus-visible,textarea:focus-visible{
 .lb-posts-scroll{max-height:var(--lb-posts-max,480px);overflow-y:auto;padding-right:0.25rem}
 .lb-posts-scroll::-webkit-scrollbar{width:6px}
 .lb-posts-scroll::-webkit-scrollbar-thumb{background:var(--lb-border,#e5e7eb);border-radius:3px}
+
+/* Reposted-by banner */
+.lb-reposted-by{font-size:0.82rem;color:var(--lb-text-secondary,#6b7280);margin-bottom:0.4rem;display:flex;align-items:center;gap:0.35rem}
+.lb-reposted-by a{color:inherit;text-decoration:none}
+.lb-reposted-by a:hover{text-decoration:underline}
+
+/* Hydrated quote card */
+.lb-avatar-sm{width:22px;height:22px;border-radius:50%;object-fit:cover;flex-shrink:0}
+.lb-quote-hydrated{padding:0.6rem 0.75rem;background:var(--lb-bg-muted,#fafafa);border:1px solid var(--lb-border,#e5e7eb);border-radius:var(--lb-radius,8px);font-style:normal;color:var(--lb-text,#1f2937)}
+.lb-quote-author{display:flex;align-items:center;gap:0.35rem;font-size:0.82rem;margin-bottom:0.3rem}
+.lb-quote-text{font-size:0.9rem;line-height:1.45;white-space:pre-wrap;word-wrap:break-word}
+
+/* Interaction bar */
+.lb-actions{display:flex;gap:0.25rem;margin-top:0.75rem;padding-top:0.5rem;border-top:1px solid var(--lb-border,#e5e7eb)}
+.lb-action{background:none;border:none;padding:0.35rem 0.6rem;border-radius:999px;cursor:pointer;color:var(--lb-text-secondary,#6b7280);display:inline-flex;align-items:center;gap:0.3rem;font-size:0.85rem;font-family:inherit;transition:background 0.12s,color 0.12s}
+.lb-action:hover{background:var(--lb-bg-muted,#fafafa);color:var(--lb-text,#1f2937)}
+.lb-action.is-active.lb-action-like{color:var(--lb-error,#dc2626)}
+.lb-action.is-active.lb-action-repost{color:var(--lb-success,#16a34a)}
+.lb-action-count{font-variant-numeric:tabular-nums;font-size:0.82rem;min-width:0.8em}
+.lb-action-count:empty,.lb-action-count[data-zero]{color:var(--lb-text-tertiary,#9ca3af)}
 </style>
+<script>
+// Client-side interaction hook — intercepts .lb-action clicks and POSTs to
+// /api/interact/*. Idempotent: re-attaches on SPA nav via MutationObserver.
+(function(){
+  async function handle(e){
+    const btn = e.target.closest('.lb-action');
+    if (!btn) return;
+    const act = btn.dataset.lbAct;
+    if (!act || act === 'reply') return;  // reply UI not wired yet
+    e.preventDefault();
+    const bar = btn.closest('.lb-actions');
+    if (!bar) return;
+    const uri = bar.dataset.lbPostUri;
+    const cid = bar.dataset.lbPostCid;
+    if (!uri) return;
+    btn.disabled = true;
+    try {
+      const body = { uri, cid, rkey: btn.dataset.lbRkey || undefined };
+      const res = await fetch('/api/interact/' + act, { method: 'POST', headers: {'content-type':'application/json'}, body: JSON.stringify(body) });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.ok) { btn.disabled = false; return; }
+      // Optimistic UI update: toggle state, bump/decrement count, update rkey.
+      const countEl = btn.querySelector('.lb-action-count');
+      let n = parseInt(countEl?.textContent || '0', 10) || 0;
+      if (act === 'like') { btn.classList.add('is-active'); btn.dataset.lbAct = 'unlike'; btn.dataset.lbRkey = (data.uri||'').split('/').pop()||''; btn.innerHTML = '\u2764 <span class="lb-action-count">' + (n+1) + '</span>'; }
+      else if (act === 'unlike') { btn.classList.remove('is-active'); btn.dataset.lbAct = 'like'; btn.dataset.lbRkey = ''; btn.innerHTML = '\u2661 <span class="lb-action-count">' + Math.max(0,n-1) + '</span>'; }
+      else if (act === 'repost') { btn.classList.add('is-active'); btn.dataset.lbAct = 'unrepost'; btn.dataset.lbRkey = (data.uri||'').split('/').pop()||''; btn.innerHTML = '\u{1f501} <span class="lb-action-count">' + (n+1) + '</span>'; }
+      else if (act === 'unrepost') { btn.classList.remove('is-active'); btn.dataset.lbAct = 'repost'; btn.dataset.lbRkey = ''; btn.innerHTML = '\u{1f501} <span class="lb-action-count">' + Math.max(0,n-1) + '</span>'; }
+    } catch {}
+    btn.disabled = false;
+  }
+  document.addEventListener('click', handle);
+})();
+</script>
 <script type="module" src="/runner/app.js"></script>
 </head>
 <body>
@@ -1844,6 +1898,90 @@ const server = createServer(async (req, res) => {
 
     // Feed
     // Matter publishing API (used by Compose Actor and other Actors)
+    // Interaction endpoints: like/unlike, repost/unrepost, reply.
+    // Writes to the user's PDS as app.bsky.feed.{like,repost,post} so the
+    // interaction federates through the Bluesky graph.
+    if (url.startsWith("/api/interact/") && req.method === "POST") {
+      if (!session || !session.accessJwt) {
+        setHeaders(res, 401, "application/json");
+        res.end(JSON.stringify({ ok: false, error: "Not authenticated" }));
+        return;
+      }
+      const action = url.slice("/api/interact/".length).split("?")[0];
+      const body = await readBody(req);
+      let data; try { data = JSON.parse(body); } catch {
+        setHeaders(res, 400, "application/json");
+        res.end(JSON.stringify({ ok: false, error: "Invalid JSON" }));
+        return;
+      }
+      const now = new Date().toISOString();
+      try {
+        if (action === "like") {
+          if (!data.uri || !data.cid) throw new Error("uri and cid required");
+          const rkey = generateTid();
+          const rec = { subject: { uri: data.uri, cid: data.cid }, createdAt: now };
+          const r = await putRecordForSession(session, "app.bsky.feed.like", rkey, rec);
+          if (!r.ok) throw new Error(r.error);
+          setHeaders(res, 200, "application/json");
+          res.end(JSON.stringify({ ok: true, uri: r.uri, rkey }));
+          return;
+        }
+        if (action === "unlike") {
+          if (!data.rkey) throw new Error("rkey required");
+          const r = await deleteRecordForSession(session, "app.bsky.feed.like", data.rkey);
+          if (!r.ok) throw new Error(r.error);
+          setHeaders(res, 200, "application/json");
+          res.end(JSON.stringify({ ok: true }));
+          return;
+        }
+        if (action === "repost") {
+          if (!data.uri || !data.cid) throw new Error("uri and cid required");
+          const rkey = generateTid();
+          const rec = { subject: { uri: data.uri, cid: data.cid }, createdAt: now };
+          const r = await putRecordForSession(session, "app.bsky.feed.repost", rkey, rec);
+          if (!r.ok) throw new Error(r.error);
+          setHeaders(res, 200, "application/json");
+          res.end(JSON.stringify({ ok: true, uri: r.uri, rkey }));
+          return;
+        }
+        if (action === "unrepost") {
+          if (!data.rkey) throw new Error("rkey required");
+          const r = await deleteRecordForSession(session, "app.bsky.feed.repost", data.rkey);
+          if (!r.ok) throw new Error(r.error);
+          setHeaders(res, 200, "application/json");
+          res.end(JSON.stringify({ ok: true }));
+          return;
+        }
+        if (action === "reply") {
+          // Reply MVP: writes an app.bsky.feed.post with `reply` pointing at
+          // the target. Body: { uri, cid, text, rootUri?, rootCid? }.
+          if (!data.uri || !data.cid || !data.text) throw new Error("uri, cid, text required");
+          const rkey = generateTid();
+          const parent = { uri: data.uri, cid: data.cid };
+          const root = data.rootUri && data.rootCid
+            ? { uri: data.rootUri, cid: data.rootCid }
+            : parent;
+          const rec = {
+            $type: "app.bsky.feed.post",
+            text: String(data.text).slice(0, 3000),
+            createdAt: now,
+            reply: { root, parent },
+          };
+          const r = await putRecordForSession(session, "app.bsky.feed.post", rkey, rec);
+          if (!r.ok) throw new Error(r.error);
+          setHeaders(res, 200, "application/json");
+          res.end(JSON.stringify({ ok: true, uri: r.uri, rkey }));
+          return;
+        }
+        setHeaders(res, 400, "application/json");
+        res.end(JSON.stringify({ ok: false, error: `unknown action '${action}'` }));
+      } catch (err) {
+        setHeaders(res, 502, "application/json");
+        res.end(JSON.stringify({ ok: false, error: err.message || "interaction failed" }));
+      }
+      return;
+    }
+
     if (url === "/api/matter" && req.method === "POST") {
       if (!session) {
         setHeaders(res, 401, "application/json");

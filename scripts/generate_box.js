@@ -106,6 +106,7 @@ const FRAGMENTS = {
         html.push_str("${sectionOpen}");
         for post in ${iter} {
             html.push_str("<article class=\\"lb-post\\">");
+            html.push_str(&render_repost_banner(post));
             if let Some(author) = &post.author {
                 html.push_str("<header class=\\"lb-post-author\\">");
                 if let Some(avatar) = author.avatar_url.as_deref() {
@@ -138,6 +139,7 @@ const FRAGMENTS = {
             if !post.created_at.is_empty() {
                 html.push_str(&format!("<time class=\\"lb-post-time\\">{}</time>", escape_html(&post.created_at)));
             }
+            html.push_str(&render_interaction_bar(post));
             html.push_str("</article>");
         }
         html.push_str("</section>");
@@ -447,7 +449,7 @@ mod escape;
 mod rich;
 
 use escape::{escape_html, sanitize_url};
-use rich::{render_post_content, render_embed};
+use rich::{render_post_content, render_embed, render_interaction_bar, render_repost_banner};
 use sdk::Input;
 
 fn render_page(input: Input) -> String {

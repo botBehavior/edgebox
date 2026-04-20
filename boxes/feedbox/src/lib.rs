@@ -10,7 +10,7 @@ mod escape;
 mod rich;
 
 use escape::{escape_html, sanitize_url};
-use rich::{render_post_content, render_embed};
+use rich::{render_post_content, render_embed, render_interaction_bar_raw, render_repost_banner_raw};
 use sdk::{Facet, Embed};
 use serde::Deserialize;
 
@@ -50,6 +50,33 @@ struct FeedPost {
     facets: Vec<Facet>,
     #[serde(default)]
     embeds: Vec<Embed>,
+    // Interaction metadata + repost attribution (populated by the server from
+    // Bluesky AppView hydration). All optional / zero when not applicable.
+    #[serde(default)]
+    uri: Option<String>,
+    #[serde(default)]
+    cid: Option<String>,
+    #[serde(default)]
+    like_count: u32,
+    #[serde(default)]
+    repost_count: u32,
+    #[serde(default)]
+    reply_count: u32,
+    #[serde(default)]
+    viewer_like_uri: Option<String>,
+    #[serde(default)]
+    viewer_repost_uri: Option<String>,
+    #[serde(default)]
+    reposted_by: Option<RepostedBy>,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+struct RepostedBy {
+    #[serde(default)]
+    display_name: Option<String>,
+    #[serde(default)]
+    handle: Option<String>,
 }
 
 fn render_page(input: sdk::Input) -> String {
@@ -123,6 +150,12 @@ h1{font-size:1.4rem;margin-bottom:1.5rem}
     } else {
         for post in &feed.posts {
             html.push_str("<div class=\"post\">");
+            if let Some(rb) = &post.reposted_by {
+                html.push_str(&render_repost_banner_raw(
+                    rb.display_name.as_deref().unwrap_or(""),
+                    rb.handle.as_deref().unwrap_or(""),
+                ));
+            }
 
             // Music post
             let is_music = post.post_type.as_deref() == Some("music") && post.src.is_some();
@@ -163,7 +196,17 @@ h1{font-size:1.4rem;margin-bottom:1.5rem}
                 escape_html(&post.username),
                 escape_html(&post.display_name)));
             html.push_str(&format!(" · {}", escape_html(&post.created_at)));
-            html.push_str("</div></div>");
+            html.push_str("</div>");
+            html.push_str(&render_interaction_bar_raw(
+                post.uri.as_deref().unwrap_or(""),
+                post.cid.as_deref().unwrap_or(""),
+                post.like_count,
+                post.repost_count,
+                post.reply_count,
+                post.viewer_like_uri.as_deref(),
+                post.viewer_repost_uri.as_deref(),
+            ));
+            html.push_str("</div>");
         }
     }
 

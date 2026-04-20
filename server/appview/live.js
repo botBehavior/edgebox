@@ -8,6 +8,7 @@
 // absorbs this read load.
 
 import { listRecords, resolveIdentity, getRecord } from "../atproto/client.js";
+import { hydratePostViews, listReposts } from "../atproto/bsky.js";
 import { MATTER_COLLECTIONS } from "./matter.js";
 import { normalizeBlueskyPost, normalizeLinkboxPost } from "./normalize.js";
 import { getProfileView, putProfileView } from "./cache.js";
@@ -43,11 +44,15 @@ export async function liveMatterForDid(pdsUrl, did, { limit = 50 } = {}) {
 
 // Bluesky posts normalized into the matter-ish shape so downstream
 // renderers treat them uniformly with linkBox posts. Preserves facets and
-// embeds so rich rendering works in the Wasm Views.
-export async function liveBlueskyPostsForDid(pdsUrl, did, { limit = 25, author = null } = {}) {
+// embeds so rich rendering works in the Wasm Views. When `hydrations` is
+// supplied (Map<uri, postView>) counts/viewer-state/inline-quotes are applied.
+export async function liveBlueskyPostsForDid(pdsUrl, did, { limit = 25, author = null, hydrations = null } = {}) {
   const { records } = await listRecords(pdsUrl, did, BSKY_FEED_POST, { limit });
   return records.map((r) => {
-    const post = normalizeBlueskyPost(r.value, { authorDid: did, pdsUrl, author });
+    const hydration = hydrations?.get?.(r.uri) || null;
+    const post = normalizeBlueskyPost(r.value, {
+      authorDid: did, pdsUrl, author, uri: r.uri, cid: r.cid, hydration,
+    });
     return {
       did,
       collection: BSKY_FEED_POST,
@@ -76,12 +81,18 @@ export async function liveFollowsForDid(pdsUrl, did, { limit = 100 } = {}) {
 
 // All posts (linkBox + Bluesky) authored by a DID, ready to drop into
 // the FeedBox/Box input as `posts`. Sorted descending by createdAt.
-// Preserves structured fields (facets, embeds, author).
+// Preserves structured fields (facets, embeds, author), hydrates
+// Bluesky posts with counts + inline quotes via the AppView.
 export async function liveProfilePostsForDid(pdsUrl, did, { limit = 20, author = null } = {}) {
-  const [matter, bskyPosts] = await Promise.all([
+  // First pass: fetch matter + raw Bluesky posts.
+  const [matter, rawBsky] = await Promise.all([
     liveMatterForDid(pdsUrl, did, { limit }),
-    liveBlueskyPostsForDid(pdsUrl, did, { limit, author }),
+    listRecords(pdsUrl, did, BSKY_FEED_POST, { limit }),
   ]);
+  // Hydrate Bluesky post URIs in one batch for counts/quote-inlining.
+  const uris = rawBsky.records.map((r) => r.uri).filter(Boolean);
+  const hydrations = await hydratePostViews(uris);
+
   const merged = [
     ...matter.map((m) =>
       m.collection === "com.linkbox.matter.post"
@@ -96,7 +107,14 @@ export async function liveProfilePostsForDid(pdsUrl, did, { limit = 20, author =
             author: author || null,
           },
     ),
-    ...bskyPosts.map((b) => b.record),
+    ...rawBsky.records.map((r) => normalizeBlueskyPost(r.value, {
+      authorDid: did,
+      pdsUrl,
+      author,
+      uri: r.uri,
+      cid: r.cid,
+      hydration: hydrations.get(r.uri) || null,
+    })),
   ];
   merged.sort((a, b) => (b.createdAt || "").localeCompare(a.createdAt || ""));
   return merged.slice(0, limit);
@@ -130,7 +148,7 @@ export async function liveFeedForViewer({
       const pdsUrl = assumeSameHostForFollows
         ? viewerPdsUrl
         : await pdsResolver(followedDid);
-      if (!pdsUrl) return [];
+      if (!pdsUrl) return { posts: [], reposts: [] };
       // Author info: try cache, else live-fetch app.bsky.actor.profile and
       // cache a minimal profile view so subsequent feed loads are cheaper.
       let profile = await getProfileView(followedDid);
@@ -156,16 +174,93 @@ export async function liveFeedForViewer({
             displayName: profile.displayName || profile.handle || followedDid,
           }
         : { did: followedDid, handle: followedDid, displayName: followedDid };
-      const [matter, bsky] = await Promise.all([
+      const [matter, rawBsky, reposts] = await Promise.all([
         liveMatterForDid(pdsUrl, followedDid, { limit: 10 }),
-        liveBlueskyPostsForDid(pdsUrl, followedDid, { limit: 10, author }),
+        listRecords(pdsUrl, followedDid, BSKY_FEED_POST, { limit: 10 }),
+        listReposts(pdsUrl, followedDid, { limit: 10 }),
       ]);
-      return [
-        ...matter.map((m) => toFeedPost(m, followedDid, author)),
-        ...bsky.map((b) => toFeedPost(b, followedDid, author)),
-      ];
+      return {
+        matter: matter.map((m) => toFeedPost(m, followedDid, author)),
+        rawBsky: rawBsky.records.map((r) => ({ record: r, author, followedDid, pdsUrl })),
+        reposts: reposts.map((r) => ({ ...r, reposterAuthor: author })),
+      };
     }));
-    for (const r of results) all.push(...r);
+
+    // Collect URIs from Bluesky posts we fetched and the subjects of reposts
+    // so we can hydrate everything in a single batch.
+    const urisToHydrate = [];
+    const bskyBatches = [];
+    const repostBatches = [];
+    for (const r of results) {
+      if (!r || !r.rawBsky) continue;
+      for (const b of r.rawBsky) {
+        if (b.record?.uri) urisToHydrate.push(b.record.uri);
+      }
+      for (const rep of r.reposts) {
+        if (rep.subjectUri) urisToHydrate.push(rep.subjectUri);
+      }
+      bskyBatches.push(r.rawBsky);
+      repostBatches.push(r.reposts);
+      if (r.matter) all.push(...r.matter);
+    }
+
+    const hydrations = await hydratePostViews(urisToHydrate);
+
+    // Now normalize Bluesky posts and reposts using hydration data.
+    for (let i = 0; i < results.length; i++) {
+      const r = results[i];
+      if (!r) continue;
+      for (const b of r.rawBsky) {
+        const hydration = hydrations.get(b.record.uri) || null;
+        const post = normalizeBlueskyPost(b.record.value, {
+          authorDid: b.followedDid,
+          pdsUrl: b.pdsUrl,
+          author: b.author,
+          uri: b.record.uri,
+          cid: b.record.cid,
+          hydration,
+        });
+        all.push({
+          ...post,
+          matterType: "bsky-post",
+          rkey: rkeyFromUri(b.record.uri),
+          authorDid: b.followedDid,
+          username: b.author.handle,
+          displayName: b.author.displayName,
+        });
+      }
+      for (const rep of r.reposts) {
+        const hydration = hydrations.get(rep.subjectUri);
+        if (!hydration) continue; // skip reposts we couldn't hydrate
+        const post = normalizeBlueskyPost(hydration.record, {
+          authorDid: hydration.author?.did,
+          pdsUrl: null,
+          author: hydration.author ? {
+            did: hydration.author.did,
+            handle: hydration.author.handle,
+            displayName: hydration.author.displayName || hydration.author.handle,
+            avatarUrl: hydration.author.avatar || null,
+          } : null,
+          uri: hydration.uri,
+          cid: hydration.cid,
+          hydration,
+        });
+        all.push({
+          ...post,
+          matterType: "bsky-repost",
+          rkey: rep.rkey,
+          authorDid: hydration.author?.did,
+          username: hydration.author?.handle || hydration.author?.did,
+          displayName: hydration.author?.displayName || hydration.author?.handle,
+          createdAt: rep.createdAt, // sort reposts by the repost time, not original
+          repostedBy: {
+            did: rep.reposterDid,
+            handle: rep.reposterAuthor?.handle,
+            displayName: rep.reposterAuthor?.displayName,
+          },
+        });
+      }
+    }
   }
 
   all.sort((a, b) => (b.createdAt || "").localeCompare(a.createdAt || ""));

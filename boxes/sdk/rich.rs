@@ -126,17 +126,149 @@ pub fn render_embed(embed: &Embed) -> String {
             out.push_str("</a>");
             out
         }
-        "quote" => {
-            let uri = embed.uri.as_deref().unwrap_or("");
-            if uri.is_empty() {
-                String::new()
-            } else {
-                format!(
-                    "<blockquote class=\"lb-embed lb-embed-quote\"><a href=\"{}\">{}</a></blockquote>",
-                    sanitize_url(uri), escape_html(uri),
-                )
+        "quote" => render_quote(embed),
+        _ => String::new(),
+    }
+}
+
+fn render_quote(embed: &Embed) -> String {
+    let uri = embed.uri.as_deref().unwrap_or("");
+    let quoted_text = embed.quoted_text.as_deref().unwrap_or("");
+    // Link-only fallback when the AppView couldn't hydrate the quoted post.
+    if quoted_text.is_empty() {
+        if uri.is_empty() {
+            return String::new();
+        }
+        return format!(
+            "<blockquote class=\"lb-embed lb-embed-quote\"><a href=\"{}\">{}</a></blockquote>",
+            sanitize_url(uri), escape_html(uri),
+        );
+    }
+    let mut out = String::from("<div class=\"lb-embed lb-embed-quote lb-quote-hydrated\">");
+    if let Some(author) = &embed.quoted_author {
+        out.push_str("<header class=\"lb-quote-author\">");
+        if let Some(avatar) = author.avatar_url.as_deref() {
+            if !avatar.is_empty() {
+                out.push_str(&format!(
+                    "<img class=\"lb-avatar lb-avatar-sm\" src=\"{}\" alt=\"\">",
+                    sanitize_url(avatar),
+                ));
             }
         }
-        _ => String::new(),
+        let display = author.display_name.as_deref().unwrap_or_else(|| author.handle.as_deref().unwrap_or(""));
+        if !display.is_empty() {
+            out.push_str(&format!("<span class=\"lb-name\">{}</span>", escape_html(display)));
+        }
+        if let Some(handle) = author.handle.as_deref() {
+            if !handle.is_empty() {
+                out.push_str(&format!(" <span class=\"lb-handle\">@{}</span>", escape_html(handle)));
+            }
+        }
+        out.push_str("</header>");
+    }
+    out.push_str("<div class=\"lb-quote-text\">");
+    out.push_str(&escape_html(quoted_text));
+    out.push_str("</div>");
+    out.push_str("</div>");
+    out
+}
+
+// Interaction bar: like / repost / reply buttons with hydrated counts and
+// viewer-state reflecting the user's existing likes/reposts. Clicks are
+// handled by client-side JS that POSTs to /api/interact/*.
+pub fn render_interaction_bar(post: &super::sdk::Post) -> String {
+    let uri = match post.uri.as_deref() {
+        Some(u) if !u.is_empty() => u,
+        _ => return String::new(),
+    };
+    render_interaction_bar_raw(
+        uri,
+        post.cid.as_deref().unwrap_or(""),
+        post.like_count,
+        post.repost_count,
+        post.reply_count,
+        post.viewer_like_uri.as_deref(),
+        post.viewer_repost_uri.as_deref(),
+    )
+}
+
+// Primitive-arg version used by FeedBox (which carries post metadata in its
+// own struct, not sdk::Post). Same HTML output as render_interaction_bar.
+pub fn render_interaction_bar_raw(
+    uri: &str,
+    cid: &str,
+    like_count: u32,
+    repost_count: u32,
+    reply_count: u32,
+    viewer_like_uri: Option<&str>,
+    viewer_repost_uri: Option<&str>,
+) -> String {
+    if uri.is_empty() {
+        return String::new();
+    }
+    let liked = viewer_like_uri.map(|s| !s.is_empty()).unwrap_or(false);
+    let reposted = viewer_repost_uri.map(|s| !s.is_empty()).unwrap_or(false);
+    let like_rkey = viewer_like_uri.map(rkey_from_uri).unwrap_or_default();
+    let repost_rkey = viewer_repost_uri.map(rkey_from_uri).unwrap_or_default();
+
+    let mut out = String::from("<div class=\"lb-actions\" data-lb-post-uri=\"");
+    out.push_str(&escape_html(uri));
+    out.push_str("\" data-lb-post-cid=\"");
+    out.push_str(&escape_html(cid));
+    out.push_str("\">");
+    out.push_str(&format!(
+        "<button type=\"button\" class=\"lb-action lb-action-reply\" data-lb-act=\"reply\" aria-label=\"Reply\">&#128172; <span class=\"lb-action-count\">{}</span></button>",
+        reply_count,
+    ));
+    out.push_str(&format!(
+        "<button type=\"button\" class=\"lb-action lb-action-repost{}\" data-lb-act=\"{}\" data-lb-rkey=\"{}\" aria-label=\"Repost\">&#128257; <span class=\"lb-action-count\">{}</span></button>",
+        if reposted { " is-active" } else { "" },
+        if reposted { "unrepost" } else { "repost" },
+        escape_html(&repost_rkey),
+        repost_count,
+    ));
+    out.push_str(&format!(
+        "<button type=\"button\" class=\"lb-action lb-action-like{}\" data-lb-act=\"{}\" data-lb-rkey=\"{}\" aria-label=\"Like\">{} <span class=\"lb-action-count\">{}</span></button>",
+        if liked { " is-active" } else { "" },
+        if liked { "unlike" } else { "like" },
+        escape_html(&like_rkey),
+        if liked { "&#10084;" } else { "&#9825;" },
+        like_count,
+    ));
+    out.push_str("</div>");
+    out
+}
+
+fn rkey_from_uri(uri: &str) -> String {
+    uri.rsplit('/').next().unwrap_or("").to_string()
+}
+
+// "Reposted by X" banner. Rendered as a separate row above a repost's body.
+pub fn render_repost_banner(post: &super::sdk::Post) -> String {
+    let author = match post.reposted_by.as_ref() {
+        Some(a) => a,
+        None => return String::new(),
+    };
+    render_repost_banner_raw(
+        author.display_name.as_deref().unwrap_or(""),
+        author.handle.as_deref().unwrap_or(""),
+    )
+}
+
+pub fn render_repost_banner_raw(display_name: &str, handle: &str) -> String {
+    let display = if !display_name.is_empty() { display_name } else { handle };
+    if display.is_empty() {
+        return String::new();
+    }
+    if handle.is_empty() {
+        format!(
+            "<div class=\"lb-reposted-by\">&#128257; <strong>{}</strong> reposted</div>",
+            escape_html(display),
+        )
+    } else {
+        format!(
+            "<div class=\"lb-reposted-by\">&#128257; <a href=\"/@{}\"><strong>{}</strong></a> reposted</div>",
+            escape_html(handle), escape_html(display),
+        )
     }
 }

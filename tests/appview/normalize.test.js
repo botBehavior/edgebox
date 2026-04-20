@@ -120,6 +120,65 @@ test("normalizeBlueskyPost: ignores unknown facet feature types", () => {
   assert.deepEqual(p.facets, []);
 });
 
+test("normalizeBlueskyPost: hydration supplies counts + viewer state + uri", () => {
+  const p = normalizeBlueskyPost(
+    { text: "hi", createdAt: CREATED },
+    {
+      uri: "at://did:plc:me/app.bsky.feed.post/abc",
+      cid: "c1",
+      hydration: {
+        likeCount: 42,
+        repostCount: 3,
+        replyCount: 7,
+        viewer: { like: "at://did:plc:you/app.bsky.feed.like/rkey1" },
+        author: { did: "did:plc:me", handle: "alice.test", displayName: "Alice", avatar: "https://x/a.jpg" },
+      },
+    },
+  );
+  assert.equal(p.likeCount, 42);
+  assert.equal(p.repostCount, 3);
+  assert.equal(p.replyCount, 7);
+  assert.equal(p.viewerLikeUri, "at://did:plc:you/app.bsky.feed.like/rkey1");
+  assert.equal(p.uri, "at://did:plc:me/app.bsky.feed.post/abc");
+  assert.equal(p.author.handle, "alice.test");
+  assert.equal(p.author.avatarUrl, "https://x/a.jpg");
+});
+
+test("normalizeBlueskyPost: hydration inlines quoted record embed", () => {
+  const p = normalizeBlueskyPost(
+    {
+      text: "look at this",
+      createdAt: CREATED,
+      embed: { $type: "app.bsky.embed.record", record: { uri: "at://x", cid: "c" } },
+    },
+    {
+      hydration: {
+        embed: {
+          $type: "app.bsky.embed.record#view",
+          record: {
+            uri: "at://did:plc:bob/app.bsky.feed.post/xyz",
+            cid: "c2",
+            author: { did: "did:plc:bob", handle: "bob.test", displayName: "Bob" },
+            value: { text: "the quoted thing" },
+          },
+        },
+      },
+    },
+  );
+  const quote = p.embeds.find((e) => e.type === "quote");
+  assert.ok(quote);
+  assert.equal(quote.quotedText, "the quoted thing");
+  assert.equal(quote.quotedAuthor.handle, "bob.test");
+});
+
+test("normalizeBlueskyPost: no hydration keeps counts at zero and no uri", () => {
+  const p = normalizeBlueskyPost({ text: "hi", createdAt: CREATED });
+  assert.equal(p.likeCount, 0);
+  assert.equal(p.repostCount, 0);
+  assert.equal(p.viewerLikeUri, null);
+  assert.equal(p.uri, null);
+});
+
 test("normalizeLinkboxPost: passes through structured fields", () => {
   const p = normalizeLinkboxPost({
     $type: "com.linkbox.matter.post",
