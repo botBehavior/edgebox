@@ -139,6 +139,19 @@ button:focus-visible,a:focus-visible,input:focus-visible,textarea:focus-visible{
 // Client-side interaction hook — intercepts .lb-action clicks and POSTs to
 // /api/interact/*. Idempotent: re-attaches on SPA nav via MutationObserver.
 (function(){
+  let toastEl;
+  function showToast(text){
+    if (!toastEl) {
+      toastEl = document.createElement('div');
+      toastEl.id = 'lb-toast';
+      toastEl.style.cssText = 'position:fixed;bottom:1rem;left:50%;transform:translateX(-50%);background:#1f2937;color:#fff;padding:0.5rem 0.9rem;border-radius:8px;font-size:0.85rem;z-index:10000;opacity:0;transition:opacity 0.2s;pointer-events:none;max-width:90vw;box-shadow:0 4px 12px rgba(0,0,0,0.2)';
+      document.body.appendChild(toastEl);
+    }
+    toastEl.textContent = text;
+    toastEl.style.opacity = '1';
+    clearTimeout(toastEl._t);
+    toastEl._t = setTimeout(() => { toastEl.style.opacity = '0'; }, 3000);
+  }
   async function handle(e){
     const btn = e.target.closest('.lb-action');
     if (!btn) return;
@@ -155,7 +168,13 @@ button:focus-visible,a:focus-visible,input:focus-visible,textarea:focus-visible{
       const body = { uri, cid, rkey: btn.dataset.lbRkey || undefined };
       const res = await fetch('/api/interact/' + act, { method: 'POST', headers: {'content-type':'application/json'}, body: JSON.stringify(body) });
       const data = await res.json().catch(() => ({}));
-      if (!res.ok || !data.ok) { btn.disabled = false; return; }
+      if (!res.ok || !data.ok) {
+        const msg = (data && data.error) || ('HTTP ' + res.status);
+        console.warn('[lb-action]', act, 'failed:', msg);
+        showToast(act + ' failed: ' + msg);
+        btn.disabled = false;
+        return;
+      }
       // Optimistic UI update: toggle state, bump/decrement count, update rkey.
       const countEl = btn.querySelector('.lb-action-count');
       let n = parseInt(countEl?.textContent || '0', 10) || 0;
@@ -259,6 +278,27 @@ async function resolveTargetToDid(target) {
   const cached = await getDidForHandle(target);
   if (cached) return cached;
   return await resolveHandle(target);
+}
+
+// Resolve a list of DIDs to handles via the AppView profile cache. DIDs
+// without a cached profile are dropped rather than shown raw. Cap to 10 for
+// display (the FeedBox uses this as a "Following: @a, @b, ..." preview).
+async function followsToHandles(follows) {
+  if (!Array.isArray(follows) || follows.length === 0) return [];
+  const { getProfileView } = await import("./appview/cache.js");
+  const out = [];
+  for (const item of follows) {
+    const did = typeof item === "string" ? item : item?.did;
+    if (!did) continue;
+    if (!did.startsWith("did:")) { // legacy username path — pass through
+      out.push(did);
+      continue;
+    }
+    const profile = await getProfileView(did);
+    if (profile?.handle) out.push(profile.handle);
+    if (out.length >= 10) break;
+  }
+  return out;
 }
 
 function generateTid() {
@@ -626,7 +666,7 @@ async function handleFeed(req, res, session) {
       const cached = await buildAtprotoFeed(session.did);
       if (cached.posts.length > 0 || cached.follows.length > 0) {
         feedPosts = cached.posts;
-        subscriptionList = cached.follows;
+        subscriptionList = await followsToHandles(cached.follows);
       } else if (session.pdsUrl) {
         const live = await liveFeedForViewer({
           viewerDid: session.did,
@@ -634,7 +674,7 @@ async function handleFeed(req, res, session) {
           limit: 50,
         });
         feedPosts = live.posts;
-        subscriptionList = live.follows;
+        subscriptionList = await followsToHandles(live.follows);
       } else {
         feedPosts = [];
         subscriptionList = [];
@@ -1976,8 +2016,10 @@ const server = createServer(async (req, res) => {
         setHeaders(res, 400, "application/json");
         res.end(JSON.stringify({ ok: false, error: `unknown action '${action}'` }));
       } catch (err) {
+        const msg = err?.message || String(err) || "interaction failed";
+        console.warn(`[interact/${action}] failed for ${session?.did || "?"}:`, msg);
         setHeaders(res, 502, "application/json");
-        res.end(JSON.stringify({ ok: false, error: err.message || "interaction failed" }));
+        res.end(JSON.stringify({ ok: false, error: msg, action }));
       }
       return;
     }

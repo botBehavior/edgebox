@@ -89,8 +89,13 @@ export async function liveProfilePostsForDid(pdsUrl, did, { limit = 20, author =
     liveMatterForDid(pdsUrl, did, { limit }),
     listRecords(pdsUrl, did, BSKY_FEED_POST, { limit }),
   ]);
-  // Hydrate Bluesky post URIs in one batch for counts/quote-inlining.
-  const uris = rawBsky.records.map((r) => r.uri).filter(Boolean);
+  // Hydrate Bluesky post URIs + any quote-embed URIs in one batch.
+  const uris = [];
+  for (const r of rawBsky.records) {
+    if (r.uri) uris.push(r.uri);
+    const qu = extractQuoteUri(r.value);
+    if (qu) uris.push(qu);
+  }
   const hydrations = await hydratePostViews(uris);
 
   const merged = [
@@ -114,6 +119,7 @@ export async function liveProfilePostsForDid(pdsUrl, did, { limit = 20, author =
       uri: r.uri,
       cid: r.cid,
       hydration: hydrations.get(r.uri) || null,
+      hydrations,
     })),
   ];
   merged.sort((a, b) => (b.createdAt || "").localeCompare(a.createdAt || ""));
@@ -186,21 +192,20 @@ export async function liveFeedForViewer({
       };
     }));
 
-    // Collect URIs from Bluesky posts we fetched and the subjects of reposts
-    // so we can hydrate everything in a single batch.
+    // Collect URIs from Bluesky posts we fetched, the subjects of reposts,
+    // and any quote-embed URIs inside raw post records. One batch hydrates
+    // counts on the outer posts AND content on quoted posts.
     const urisToHydrate = [];
-    const bskyBatches = [];
-    const repostBatches = [];
     for (const r of results) {
       if (!r || !r.rawBsky) continue;
       for (const b of r.rawBsky) {
         if (b.record?.uri) urisToHydrate.push(b.record.uri);
+        const quoteUri = extractQuoteUri(b.record?.value);
+        if (quoteUri) urisToHydrate.push(quoteUri);
       }
       for (const rep of r.reposts) {
         if (rep.subjectUri) urisToHydrate.push(rep.subjectUri);
       }
-      bskyBatches.push(r.rawBsky);
-      repostBatches.push(r.reposts);
       if (r.matter) all.push(...r.matter);
     }
 
@@ -219,6 +224,7 @@ export async function liveFeedForViewer({
           uri: b.record.uri,
           cid: b.record.cid,
           hydration,
+          hydrations,
         });
         all.push({
           ...post,
@@ -244,6 +250,7 @@ export async function liveFeedForViewer({
           uri: hydration.uri,
           cid: hydration.cid,
           hydration,
+          hydrations,
         });
         all.push({
           ...post,
@@ -273,6 +280,17 @@ function rkeyFromUri(uri) {
   if (!uri) return "";
   const parts = uri.split("/");
   return parts[parts.length - 1] || "";
+}
+
+// Inspects a raw app.bsky.feed.post record and returns the at:// uri of any
+// quoted record, or null. Covers both record embeds and recordWithMedia.
+function extractQuoteUri(record) {
+  if (!record) return null;
+  const embed = record.embed;
+  if (!embed) return null;
+  if (embed.$type === "app.bsky.embed.record") return embed.record?.uri || null;
+  if (embed.$type === "app.bsky.embed.recordWithMedia") return embed.record?.record?.uri || null;
+  return null;
 }
 
 function toFeedPost(item, authorDid, author = null) {

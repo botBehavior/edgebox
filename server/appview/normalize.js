@@ -14,7 +14,10 @@ const BSKY_BLOB_XRPC = "com.atproto.sync.getBlob";
 //   uri          — the at:// uri of this post (needed for interaction writes)
 //   hydration    — optional postView from app.bsky.feed.getPosts, adds counts
 //                  + viewer state + inline-hydrated quoted records
-export function normalizeBlueskyPost(record, { authorDid, pdsUrl, author, uri, cid, hydration } = {}) {
+//   hydrations   — optional Map<uri, postView>. Used as a fallback when
+//                  hydration.embed doesn't fully carry the quoted post —
+//                  the quote's own URI may still be hydrated separately.
+export function normalizeBlueskyPost(record, { authorDid, pdsUrl, author, uri, cid, hydration, hydrations } = {}) {
   const content = record?.text || "";
   const createdAt = record?.createdAt || "";
 
@@ -50,7 +53,12 @@ export function normalizeBlueskyPost(record, { authorDid, pdsUrl, author, uri, c
     for (let i = 0; i < embeds.length; i++) {
       if (embeds[i].type === "quote") {
         const q = hydratedQuoteFrom(hydration.embed);
-        if (q) embeds[i] = q;
+        if (q && q.quotedText) {
+          embeds[i] = q;
+        } else if (process.env.LB_DEBUG_HYDRATION) {
+          const shape = hydration.embed ? hydration.embed.$type : "<no embed>";
+          console.warn(`[hydrate-quote] ${uri}: no hydrated quote from embed.$type=${shape}`);
+        }
       }
     }
     // If the raw record didn't have an embed but hydration does (happens with
@@ -58,6 +66,31 @@ export function normalizeBlueskyPost(record, { authorDid, pdsUrl, author, uri, c
     if (embeds.length === 0 && hydration.embed) {
       const q = hydratedQuoteFrom(hydration.embed);
       if (q) embeds.push(q);
+    }
+  }
+
+  // Fallback: any quote embed still without hydrated text — try looking up
+  // its URI directly in the broader hydrations Map. Handles the case where
+  // the outer post's hydration.embed didn't fully populate the quoted post.
+  if (hydrations && hydrations.size > 0) {
+    for (let i = 0; i < embeds.length; i++) {
+      const e = embeds[i];
+      if (e.type !== "quote" || e.quotedText) continue;
+      const quoteHydration = hydrations.get(e.uri);
+      if (!quoteHydration) continue;
+      const val = quoteHydration.record || {};
+      embeds[i] = {
+        ...e,
+        quotedText: val.text || "",
+        quotedAuthor: quoteHydration.author
+          ? {
+              did: quoteHydration.author.did,
+              handle: quoteHydration.author.handle,
+              displayName: quoteHydration.author.displayName || null,
+              avatarUrl: quoteHydration.author.avatar || null,
+            }
+          : null,
+      };
     }
   }
 
