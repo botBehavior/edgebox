@@ -60,6 +60,25 @@ function rkeyFromUri(uri) {
   return parts[parts.length - 1] || "";
 }
 
+// Fetches a post thread from Bluesky's AppView (app.bsky.feed.getPostThread).
+// Returns the raw thread structure; the caller normalizes the reply posts.
+//   depth         — how many levels of replies to include (0 = no replies)
+//   parentHeight  — how many parent posts to include (0 = no parents)
+export async function getPostThread(uri, { depth = 1, parentHeight = 0 } = {}) {
+  if (!uri) return null;
+  const url = new URL(`${APPVIEW_BASE}/xrpc/app.bsky.feed.getPostThread`);
+  url.searchParams.set("uri", uri);
+  url.searchParams.set("depth", String(depth));
+  url.searchParams.set("parentHeight", String(parentHeight));
+  try {
+    const res = await fetch(url);
+    if (!res.ok) return null;
+    return await res.json();
+  } catch {
+    return null;
+  }
+}
+
 // Fetches ProfileViewDetailed via Bluesky's public AppView. Returns a
 // flattened shape with counts, pinnedPost, and account creation date —
 // everything the default-atproto Box needs to render a rich profile for a

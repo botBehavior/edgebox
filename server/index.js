@@ -10,6 +10,7 @@ import { getLayoutForDid } from "./appview/layout.js";
 import { createCompileQueue } from "./appview/compile_queue.js";
 import { buildAtprotoFeed } from "./appview/feed.js";
 import { liveFeedForViewer } from "./appview/live.js";
+import { normalizeBlueskyPost } from "./appview/normalize.js";
 import { buildMarketplaceCatalog } from "./appview/marketplace.js";
 import { checkAgentCanInvoke } from "./appview/permissions.js";
 import { resolveHandle } from "./atproto/client.js";
@@ -114,6 +115,14 @@ button:focus-visible,a:focus-visible,input:focus-visible,textarea:focus-visible{
 .lb-posts-scroll{max-height:var(--lb-posts-max,480px);overflow-y:auto;padding-right:0.25rem}
 .lb-posts-scroll::-webkit-scrollbar{width:6px}
 .lb-posts-scroll::-webkit-scrollbar-thumb{background:var(--lb-border,#e5e7eb);border-radius:3px}
+
+/* Inline thread expansion */
+.lb-thread-panel{margin:0.5rem 0 0 0;padding:0.5rem 0.75rem;border-left:3px solid var(--lb-border,#e5e7eb);display:flex;flex-direction:column;gap:0.5rem}
+.lb-thread-panel .lb-post{box-shadow:none;background:var(--lb-bg-muted,#fafafa)}
+.lb-thread-loading,.lb-thread-empty,.lb-thread-error{font-size:0.85rem;color:var(--lb-text-secondary,#6b7280);padding:0.5rem 0}
+.lb-thread-error{color:var(--lb-error,#dc2626)}
+.lb-action-count[role="button"]{cursor:pointer}
+.lb-action-count[role="button"]:hover{text-decoration:underline}
 
 /* Inline reply compose */
 .lb-reply-compose{margin:0.5rem 0 0 0;padding:0.75rem;border:1px solid var(--lb-border,#e5e7eb);border-radius:var(--lb-radius,8px);background:var(--lb-bg-muted,#fafafa)}
@@ -244,12 +253,87 @@ button:focus-visible,a:focus-visible,input:focus-visible,textarea:focus-visible{
       }
     });
   }
+  // Inline thread view. Click the reply button's count span (when >0) to
+  // expand replies below the post; click again to collapse.
+  async function openThread(bar, targetUri) {
+    const existing = bar.nextElementSibling;
+    if (existing && existing.classList && existing.classList.contains('lb-thread-panel')) {
+      existing.remove();
+      return;
+    }
+    const panel = document.createElement('div');
+    panel.className = 'lb-thread-panel';
+    panel.innerHTML = '<div class="lb-thread-loading">Loading replies...</div>';
+    bar.parentNode.insertBefore(panel, bar.nextSibling);
+    try {
+      const res = await fetch('/api/thread?uri=' + encodeURIComponent(targetUri));
+      const data = await res.json().catch(() => ({}));
+      if (!data || !data.ok) {
+        panel.innerHTML = '<div class="lb-thread-error">' + ((data && data.error) || ('HTTP ' + res.status)) + '</div>';
+        return;
+      }
+      if (!data.posts || data.posts.length === 0) {
+        panel.innerHTML = '<div class="lb-thread-empty">No replies yet.</div>';
+        return;
+      }
+      panel.innerHTML = '';
+      for (const post of data.posts) panel.appendChild(renderReplyCard(post));
+    } catch (err) {
+      panel.innerHTML = '<div class="lb-thread-error">Failed: ' + err.message + '</div>';
+    }
+  }
+  function renderReplyCard(post) {
+    const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#x27;'})[c]);
+    const parts = [];
+    parts.push('<article class="lb-post">');
+    if (post.author) {
+      parts.push('<header class="lb-post-author">');
+      if (post.author.avatarUrl) parts.push('<img class="lb-avatar" src="' + esc(post.author.avatarUrl) + '" alt="">');
+      if (post.author.displayName) parts.push('<span class="lb-name">' + esc(post.author.displayName) + '</span>');
+      if (post.author.handle) parts.push(' <span class="lb-handle">@' + esc(post.author.handle) + '</span>');
+      parts.push('</header>');
+    }
+    if (post.content) parts.push('<p class="lb-post-content">' + esc(post.content) + '</p>');
+    if (post.uri) {
+      const likeRkey = esc((post.viewerLikeUri || '').split('/').pop() || '');
+      const repostRkey = esc((post.viewerRepostUri || '').split('/').pop() || '');
+      const liked = !!post.viewerLikeUri;
+      const reposted = !!post.viewerRepostUri;
+      parts.push('<div class="lb-actions" data-lb-post-uri="' + esc(post.uri) + '" data-lb-post-cid="' + esc(post.cid || '') + '">');
+      parts.push('<button type="button" class="lb-action lb-action-reply" data-lb-act="reply">&#128172; <span class="lb-action-count">' + (post.replyCount || 0) + '</span></button>');
+      parts.push('<button type="button" class="lb-action lb-action-repost' + (reposted ? ' is-active' : '') + '" data-lb-act="' + (reposted ? 'unrepost' : 'repost') + '" data-lb-rkey="' + repostRkey + '">&#128257; <span class="lb-action-count">' + (post.repostCount || 0) + '</span></button>');
+      parts.push('<button type="button" class="lb-action lb-action-quote" data-lb-act="quote">&#128221;</button>');
+      parts.push('<button type="button" class="lb-action lb-action-like' + (liked ? ' is-active' : '') + '" data-lb-act="' + (liked ? 'unlike' : 'like') + '" data-lb-rkey="' + likeRkey + '">' + (liked ? '\u2764' : '\u2661') + ' <span class="lb-action-count">' + (post.likeCount || 0) + '</span></button>');
+      parts.push('</div>');
+    }
+    parts.push('</article>');
+    const wrapper = document.createElement('div');
+    wrapper.innerHTML = parts.join('');
+    return wrapper.firstElementChild;
+  }
   async function handle(e){
     const btn = e.target.closest('.lb-action');
     if (!btn) return;
     const act = btn.dataset.lbAct;
     if (!act) return;
-    if (act === 'reply' || act === 'quote') { e.preventDefault(); openCompose(btn, act); return; }
+    // Reply-count click (when >0) opens the thread inline; icon click opens compose.
+    if (act === 'reply') {
+      const countEl = e.target.closest('.lb-action-count');
+      if (countEl && btn.contains(countEl)) {
+        const n = parseInt(countEl.textContent || '0', 10) || 0;
+        if (n > 0) {
+          e.preventDefault();
+          const bar = btn.closest('.lb-actions');
+          const uri = bar?.dataset?.lbPostUri;
+          if (uri) openThread(bar, uri);
+          return;
+        }
+      }
+      e.preventDefault();
+      openCompose(btn, 'reply');
+      return;
+    }
+    if (act === 'quote') { e.preventDefault(); openCompose(btn, act); return; }
     e.preventDefault();
     const bar = btn.closest('.lb-actions');
     if (!bar) return;
@@ -2070,6 +2154,51 @@ const server = createServer(async (req, res) => {
 
     // Feed
     // Matter publishing API (used by Compose Actor and other Actors)
+    // Thread expansion: fetches app.bsky.feed.getPostThread for a post URI
+    // and returns normalized direct replies. Client renders them inline
+    // below the post. Public — no auth required (reads are atproto-public).
+    if (url.startsWith("/api/thread") && req.method === "GET") {
+      const parsed = new URL(req.url, "http://localhost");
+      const targetUri = parsed.searchParams.get("uri");
+      if (!targetUri || !targetUri.startsWith("at://")) {
+        setHeaders(res, 400, "application/json");
+        res.end(JSON.stringify({ ok: false, error: "at:// uri required" }));
+        return;
+      }
+      try {
+        const { getPostThread } = await import("./atproto/bsky.js");
+        const thread = await getPostThread(targetUri, { depth: 1, parentHeight: 0 });
+        const replies = thread?.thread?.replies || [];
+        const posts = [];
+        for (const reply of replies) {
+          if (reply?.$type !== "app.bsky.feed.defs#threadViewPost") continue;
+          const pv = reply.post;
+          if (!pv) continue;
+          const author = pv.author ? {
+            did: pv.author.did,
+            handle: pv.author.handle,
+            displayName: pv.author.displayName || pv.author.handle,
+            avatarUrl: pv.author.avatar || null,
+          } : null;
+          posts.push(normalizeBlueskyPost(pv.record, {
+            authorDid: pv.author?.did,
+            pdsUrl: null,
+            author,
+            uri: pv.uri,
+            cid: pv.cid,
+            hydration: pv,
+          }));
+        }
+        setHeaders(res, 200, "application/json");
+        res.end(JSON.stringify({ ok: true, posts }));
+      } catch (err) {
+        console.warn(`[thread] failed for ${targetUri}:`, err?.message || err);
+        setHeaders(res, 502, "application/json");
+        res.end(JSON.stringify({ ok: false, error: err?.message || "thread fetch failed" }));
+      }
+      return;
+    }
+
     // Interaction endpoints: like/unlike, repost/unrepost, reply.
     // Writes to the user's PDS as app.bsky.feed.{like,repost,post} so the
     // interaction federates through the Bluesky graph.
