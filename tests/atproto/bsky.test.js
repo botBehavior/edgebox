@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { withFetchStub } from "../helpers/fetch_stub.js";
-import { hydratePostViews, listReposts } from "../../server/atproto/bsky.js";
+import { hydratePostViews, listReposts, getProfileDetails } from "../../server/atproto/bsky.js";
 
 const ALICE_POST_URI = "at://did:plc:alice/app.bsky.feed.post/abc";
 const BOB_POST_URI = "at://did:plc:bob/app.bsky.feed.post/xyz";
@@ -101,6 +101,48 @@ test("listReposts fetches app.bsky.feed.repost records with subject refs", async
       assert.equal(items[0].subjectUri, BOB_POST_URI);
       assert.equal(items[0].createdAt, "2026-04-15T00:00:00Z");
       assert.equal(items[0].reposterDid, DID);
+    },
+  );
+});
+
+test("getProfileDetails returns hydrated profile with counts + pinned post", async () => {
+  await withFetchStub(
+    {
+      "https://public.api.bsky.app/xrpc/app.bsky.actor.getProfile": {
+        status: 200,
+        body: {
+          did: "did:plc:alice",
+          handle: "alice.test",
+          displayName: "Alice",
+          description: "bio text",
+          avatar: "https://cdn/avatar.jpg",
+          banner: "https://cdn/banner.jpg",
+          followersCount: 120,
+          followsCount: 45,
+          postsCount: 300,
+          createdAt: "2025-01-10T00:00:00Z",
+          pinnedPost: { uri: "at://did:plc:alice/app.bsky.feed.post/abc", cid: "c1" },
+        },
+      },
+    },
+    async () => {
+      const p = await getProfileDetails("alice.test");
+      assert.equal(p.did, "did:plc:alice");
+      assert.equal(p.handle, "alice.test");
+      assert.equal(p.followersCount, 120);
+      assert.equal(p.postsCount, 300);
+      assert.equal(p.joinedAt, "2025-01-10T00:00:00Z");
+      assert.equal(p.pinnedPost.uri, "at://did:plc:alice/app.bsky.feed.post/abc");
+    },
+  );
+});
+
+test("getProfileDetails returns null on 404", async () => {
+  await withFetchStub(
+    { "https://public.api.bsky.app/xrpc/app.bsky.actor.getProfile": { status: 404 } },
+    async () => {
+      const p = await getProfileDetails("nobody.invalid");
+      assert.equal(p, null);
     },
   );
 });

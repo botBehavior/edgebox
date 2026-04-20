@@ -922,8 +922,19 @@ window.save=async function(){
   st.textContent='Compiling...';st.style.color='#666';
   try{
     const r=await fetch('/@'+USERNAME+'/edit',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(state.spec)});
-    if(r.ok){st.textContent='Saved!';st.style.color='#16a34a';setTimeout(()=>window.location='/@'+USERNAME,500);}
-    else{const t=await r.text();st.textContent='Error: '+t;st.style.color='#dc2626';}
+    // Server may respond JSON (new) or plain text (legacy). Try JSON first.
+    let data=null,raw='';
+    try{data=await r.clone().json();}catch{raw=await r.text();}
+    if(r.ok){
+      // Success: status 200 with either {ok:true} or plain "ok".
+      const warn=data&&data.warning;
+      st.textContent=warn?('Saved (local only): '+warn):'Saved!';
+      st.style.color=warn?'#f59e0b':'#16a34a';
+      setTimeout(()=>window.location='/@'+USERNAME,warn?2000:500);
+    } else {
+      const msg=(data&&data.error)||raw||('HTTP '+r.status);
+      st.textContent='Error: '+msg;st.style.color='#dc2626';
+    }
   }catch(e){st.textContent='Error: '+e.message;st.style.color='#dc2626';}
 };
 

@@ -301,6 +301,26 @@ async function followsToHandles(follows) {
   return out;
 }
 
+// Drops undefined values and empty nested objects/arrays so the serialized
+// layout record doesn't carry stray nulls that might trip strict lexicon
+// validation on some PDSes. JSON.stringify already drops undefined on
+// objects, but we also strip nulls inside the grid/layout nodes where the
+// editor occasionally emits them.
+function stripUndefinedAndNulls(value) {
+  if (Array.isArray(value)) {
+    return value.map(stripUndefinedAndNulls).filter((v) => v !== undefined);
+  }
+  if (value === null || typeof value !== "object") return value;
+  const out = {};
+  for (const [k, v] of Object.entries(value)) {
+    if (v === undefined || v === null) continue;
+    const cleaned = stripUndefinedAndNulls(v);
+    if (cleaned === undefined) continue;
+    out[k] = cleaned;
+  }
+  return out;
+}
+
 function generateTid() {
   const micros = BigInt(Date.now()) * 1000n + BigInt(Math.floor(Math.random() * 1000));
   const ALPHABET = "234567abcdefghijklmnopqrstuvwxyz";
@@ -415,6 +435,11 @@ async function handleProfile(req, res, username, session) {
       bio: profile.bio,
       avatarUrl: profile.avatarUrl,
       bannerUrl: profile.bannerUrl || "",
+      followersCount: profile.followersCount || 0,
+      followsCount: profile.followsCount || 0,
+      postsCount: profile.postsCount || 0,
+      joinedAt: profile.joinedAt || null,
+      pinnedPost: profile.pinnedPost || null,
     },
     posts: profile.posts,
     links: profile.links,
@@ -508,13 +533,26 @@ async function handleEditor(req, res, username, session) {
 
     // Atproto path: session has a DID and the handle looks atproto-shaped.
     if (session.did && session.accessJwt && username.includes(".")) {
-      const record = { ...layoutSpec, updatedAt: new Date().toISOString() };
+      const cleaned = stripUndefinedAndNulls(layoutSpec);
+      const record = { ...cleaned, updatedAt: new Date().toISOString() };
       const writeResult = await putRecordForSession(
         session, "com.linkbox.box.layout", "self", record,
       );
       if (!writeResult.ok) {
-        setHeaders(res, 502, "text/plain; charset=utf-8");
-        res.end(`PDS write failed: ${writeResult.error}`);
+        console.warn(`[edit] PDS layout write failed for ${session.did}: ${writeResult.error} (status=${writeResult.status || "?"})`);
+        // Fallback: compile locally anyway so the user's Box updates even if
+        // the PDS rejected the lexicon. The layout won't federate to other
+        // AppViews until the write succeeds, but the immediate edit works.
+        await cachePutRecord("com.linkbox.box.layout", session.did, "self", record);
+        const compileResult = await compileForDid(session.did, layoutSpec);
+        if (!compileResult.ok) {
+          setHeaders(res, 400, "application/json");
+          res.end(JSON.stringify({ ok: false, error: compileResult.error, pdsError: writeResult.error }));
+          return;
+        }
+        // Return 200 with a warning — the save "worked" locally; PDS write can be retried later.
+        setHeaders(res, 200, "application/json");
+        res.end(JSON.stringify({ ok: true, warning: `PDS write skipped: ${writeResult.error}` }));
         return;
       }
       // Write-through cache so SSR reads the new layout immediately.
@@ -523,12 +561,13 @@ async function handleEditor(req, res, username, session) {
       // firehose will trigger a redundant recompile later — debounce handles it).
       const compileResult = await compileForDid(session.did, layoutSpec);
       if (!compileResult.ok) {
-        setHeaders(res, 400, "text/plain; charset=utf-8");
-        res.end(compileResult.error);
+        console.warn(`[edit] compile failed for ${session.did}: ${compileResult.error}`);
+        setHeaders(res, 400, "application/json");
+        res.end(JSON.stringify({ ok: false, error: compileResult.error }));
         return;
       }
-      setHeaders(res, 200, "text/plain; charset=utf-8");
-      res.end("ok");
+      setHeaders(res, 200, "application/json");
+      res.end(JSON.stringify({ ok: true }));
       return;
     }
 

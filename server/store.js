@@ -13,6 +13,8 @@ import {
 import { getBoxForIdentifier } from "./appview/boxes.js";
 import { getLayoutForIdentifier } from "./appview/layout.js";
 import { liveProfilePostsForDid } from "./appview/live.js";
+import { getProfileDetails, hydratePostViews } from "./atproto/bsky.js";
+import { normalizeBlueskyPost } from "./appview/normalize.js";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 
@@ -99,13 +101,45 @@ async function fetchProfileFromAtproto(handle) {
     }
   }
 
+  // Enrich with Bluesky AppView details (counts, joined date, pinned post).
+  // One XRPC call; wrapped so failure degrades silently to the old shape.
+  const details = await getProfileDetails(handle).catch(() => null);
+
+  // Pinned post: hydrate via getPosts if present.
+  let pinnedPost = null;
+  if (details?.pinnedPost?.uri) {
+    const hydrations = await hydratePostViews([details.pinnedPost.uri]);
+    const h = hydrations.get(details.pinnedPost.uri);
+    if (h) {
+      pinnedPost = normalizeBlueskyPost(h.record, {
+        authorDid: h.author?.did,
+        pdsUrl,
+        author: h.author ? {
+          did: h.author.did,
+          handle: h.author.handle,
+          displayName: h.author.displayName || h.author.handle,
+          avatarUrl: h.author.avatar || null,
+        } : null,
+        uri: h.uri,
+        cid: h.cid,
+        hydration: h,
+        hydrations,
+      });
+    }
+  }
+
   return {
     username: handle,
     did,
-    displayName: view.displayName || handle,
-    bio: view.description || "",
-    avatarUrl: blobRefToUrl(pdsUrl, did, view.avatarRef),
-    bannerUrl: blobRefToUrl(pdsUrl, did, view.bannerRef),
+    displayName: view.displayName || details?.displayName || handle,
+    bio: view.description || details?.description || "",
+    avatarUrl: details?.avatar || blobRefToUrl(pdsUrl, did, view.avatarRef),
+    bannerUrl: details?.banner || blobRefToUrl(pdsUrl, did, view.bannerRef),
+    followersCount: details?.followersCount || 0,
+    followsCount: details?.followsCount || 0,
+    postsCount: details?.postsCount || 0,
+    joinedAt: details?.joinedAt || null,
+    pinnedPost,
     posts,
     links: view.links || [],
   };

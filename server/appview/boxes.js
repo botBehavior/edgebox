@@ -37,22 +37,31 @@ export async function putBoxByDid(did, wasm) {
 }
 
 // Fetch a Box by either a DID, an atproto handle (resolved via handle cache),
-// or a legacy username. Fallback order: appview/boxes/{did} -> legacy
-// data/boxes/{id}/box.wasm -> data/boxes/{id}.wasm -> default.
+// or a legacy username. Fallback order:
+//   1. appview/boxes/{did}/box.wasm             — user compiled their own layout
+//   2. legacy data/boxes/{id}/box.wasm          — pre-atproto bundle
+//   3. legacy data/boxes/{id}.wasm              — pre-atproto single file
+//   4. data/boxes/default-atproto.wasm          — if handle resolves to a DID
+//                                                 (rich view derived from their
+//                                                 Bluesky profile)
+//   5. data/boxes/default/box.wasm              — platform generic default
+//   6. data/boxes/default.wasm                  — legacy platform default
 export async function getBoxForIdentifier(identifier) {
   if (!identifier) return null;
 
   // 1. Atproto path — resolve handle to DID, read from AppView cache.
+  let resolvedDid = null;
   if (identifier.includes(".")) {
-    const did = await getDidForHandle(identifier);
-    if (did) {
-      const appviewHit = await getBoxByDid(did);
+    resolvedDid = await getDidForHandle(identifier);
+    if (resolvedDid) {
+      const appviewHit = await getBoxByDid(resolvedDid);
       if (appviewHit) return appviewHit;
     }
   }
 
   // 2. DID directly.
   if (identifier.startsWith("did:")) {
+    resolvedDid = identifier;
     const hit = await getBoxByDid(identifier);
     if (hit) return hit;
   }
@@ -71,7 +80,17 @@ export async function getBoxForIdentifier(identifier) {
     // fall through
   }
 
-  // 5. Platform defaults.
+  // 5. Atproto-aware default — only for identifiers that resolved to a DID.
+  // Gives Bluesky users a rich derived view without any customization.
+  if (resolvedDid) {
+    try {
+      return await readFile(join(dataDir(), "boxes", "default-atproto.wasm"));
+    } catch {
+      // fall through to generic default
+    }
+  }
+
+  // 6. Platform generic defaults.
   try {
     return await readFile(join(dataDir(), "boxes", "default", "box.wasm"));
   } catch {

@@ -59,3 +59,33 @@ function rkeyFromUri(uri) {
   const parts = uri.split("/");
   return parts[parts.length - 1] || "";
 }
+
+// Fetches ProfileViewDetailed via Bluesky's public AppView. Returns a
+// flattened shape with counts, pinnedPost, and account creation date —
+// everything the default-atproto Box needs to render a rich profile for a
+// user who hasn't customized their layout.
+export async function getProfileDetails(actor) {
+  if (!actor) return null;
+  const url = new URL(`${APPVIEW_BASE}/xrpc/app.bsky.actor.getProfile`);
+  url.searchParams.set("actor", actor);
+  try {
+    const res = await fetch(url);
+    if (!res.ok) return null;
+    const d = await res.json();
+    return {
+      did: d.did || null,
+      handle: d.handle || null,
+      displayName: d.displayName || null,
+      description: d.description || null,
+      avatar: d.avatar || null,
+      banner: d.banner || null,
+      followersCount: d.followersCount || 0,
+      followsCount: d.followsCount || 0,
+      postsCount: d.postsCount || 0,
+      joinedAt: d.createdAt || null,
+      pinnedPost: d.pinnedPost || null,
+    };
+  } catch {
+    return null;
+  }
+}

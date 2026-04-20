@@ -30,6 +30,22 @@ pub struct Profile {
     // users; populated from app.bsky.actor.profile.banner blob reference.
     #[serde(default)]
     pub banner_url: Option<String>,
+    // Atproto social-proof counts from ProfileViewDetailed. Zero when the
+    // user isn't on atproto or when the AppView was unreachable.
+    #[serde(default)]
+    pub followers_count: u32,
+    #[serde(default)]
+    pub follows_count: u32,
+    #[serde(default)]
+    pub posts_count: u32,
+    // ISO datetime of account creation on atproto (when known).
+    #[serde(default)]
+    pub joined_at: Option<String>,
+    // Pinned post, resolved via Bluesky's AppView. Same shape as a Post,
+    // included separately so Views can give it a dedicated slot above the
+    // main feed.
+    #[serde(default)]
+    pub pinned_post: Option<Post>,
 }
 
 #[derive(Deserialize, Default)]
