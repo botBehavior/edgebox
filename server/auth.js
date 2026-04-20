@@ -65,6 +65,15 @@ export async function destroySession(sessionId) {
   }
 }
 
+// Overwrite a session file with fresh data. Used after a PDS token refresh
+// so the next request picks up the new accessJwt/refreshJwt.
+export async function updateSession(sessionId, data) {
+  if (!sessionId) return;
+  await ensureDir();
+  const updated = { ...data, sessionId, updatedAt: new Date().toISOString() };
+  await writeFile(sessionPath(sessionId), JSON.stringify(updated, null, 2));
+}
+
 export async function getSession(req) {
   const cookie = req.headers.cookie;
   if (!cookie) return null;

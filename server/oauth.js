@@ -54,6 +54,40 @@ export async function loginWithHandle(handle, password) {
   };
 }
 
+// Exchanges a session's refreshJwt for a fresh accessJwt via the PDS's
+// com.atproto.server.refreshSession endpoint, updates the persisted
+// session file, and returns the refreshed session object. Returns null
+// on failure (e.g. refresh token itself expired — user must re-login).
+export async function refreshAtprotoSession(session) {
+  if (!session?.refreshJwt || !session?.pdsUrl) return null;
+  const url = `${session.pdsUrl.replace(/\/$/, "")}/xrpc/com.atproto.server.refreshSession`;
+  let res;
+  try {
+    res = await fetch(url, {
+      method: "POST",
+      headers: { authorization: `Bearer ${session.refreshJwt}` },
+    });
+  } catch {
+    return null;
+  }
+  if (!res.ok) return null;
+  let data = null;
+  try { data = await res.json(); } catch { return null; }
+  if (!data?.accessJwt || !data?.refreshJwt) return null;
+  const { updateSession } = await import("./auth.js");
+  const refreshed = {
+    ...session,
+    did: data.did || session.did,
+    handle: data.handle || session.handle,
+    accessJwt: data.accessJwt,
+    refreshJwt: data.refreshJwt,
+  };
+  if (session.sessionId) {
+    await updateSession(session.sessionId, refreshed);
+  }
+  return refreshed;
+}
+
 // A minimal stub of our OAuth client metadata document. Served at
 // /oauth/client-metadata.json. Phase 13G fills in scopes/keys/redirects.
 export function clientMetadata(origin) {
