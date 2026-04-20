@@ -396,6 +396,24 @@ export async function getAssetPath(username, assetPath) {
     await access(fullPath);
     return fullPath;
   } catch {
-    return null;
+    // fall through to shared-actor fallback
   }
+
+  // Fallback for actor wasms: atproto users (e.g. codes.bsky.mk) have no
+  // per-user actors/ directory yet — Phase 13F's install-writes-to-PDS
+  // isn't wired. Serve platform actors from the dist bundle so the actor
+  // mounts in a user's compiled Box resolve instead of 404ing.
+  if (assetPath.startsWith("actors/") && assetPath.endsWith(".wasm")) {
+    const distDir = join(dataDir(), "boxes", "dist");
+    const distPath = resolve(distDir, assetPath);
+    if (distPath.startsWith(resolve(distDir))) {
+      try {
+        await access(distPath);
+        return distPath;
+      } catch {
+        // fall through
+      }
+    }
+  }
+  return null;
 }
