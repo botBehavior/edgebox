@@ -115,6 +115,20 @@ button:focus-visible,a:focus-visible,input:focus-visible,textarea:focus-visible{
 .lb-posts-scroll::-webkit-scrollbar{width:6px}
 .lb-posts-scroll::-webkit-scrollbar-thumb{background:var(--lb-border,#e5e7eb);border-radius:3px}
 
+/* Inline reply compose */
+.lb-reply-compose{margin:0.5rem 0 0 0;padding:0.75rem;border:1px solid var(--lb-border,#e5e7eb);border-radius:var(--lb-radius,8px);background:var(--lb-bg-muted,#fafafa)}
+.lb-reply-compose textarea{width:100%;min-height:70px;padding:0.5rem;border:1px solid var(--lb-border,#e5e7eb);border-radius:6px;resize:vertical;font-family:inherit;font-size:0.9rem;box-sizing:border-box;background:var(--lb-bg,#fff);color:var(--lb-text,#1f2937)}
+.lb-reply-compose textarea:focus{outline:2px solid var(--lb-primary,#2563eb);outline-offset:-1px}
+.lb-reply-actions{display:flex;justify-content:space-between;align-items:center;margin-top:0.5rem;gap:0.5rem}
+.lb-char-count{font-size:0.78rem;color:var(--lb-text-tertiary,#9ca3af);font-variant-numeric:tabular-nums}
+.lb-char-count.is-over{color:var(--lb-error,#dc2626)}
+.lb-btn{padding:0.4rem 0.9rem;border-radius:6px;border:none;cursor:pointer;font-size:0.85rem;font-family:inherit;transition:background 0.12s}
+.lb-btn-primary{background:var(--lb-primary,#2563eb);color:#fff}
+.lb-btn-primary:hover:not(:disabled){background:var(--lb-primary-hover,#1d4ed8)}
+.lb-btn-primary:disabled{opacity:0.5;cursor:not-allowed}
+.lb-btn-secondary{background:none;color:var(--lb-text-secondary,#6b7280)}
+.lb-btn-secondary:hover{color:var(--lb-text,#1f2937);background:rgba(0,0,0,0.04)}
+
 /* Reposted-by banner */
 .lb-reposted-by{font-size:0.82rem;color:var(--lb-text-secondary,#6b7280);margin-bottom:0.4rem;display:flex;align-items:center;gap:0.35rem}
 .lb-reposted-by a{color:inherit;text-decoration:none}
@@ -152,11 +166,90 @@ button:focus-visible,a:focus-visible,input:focus-visible,textarea:focus-visible{
     clearTimeout(toastEl._t);
     toastEl._t = setTimeout(() => { toastEl.style.opacity = '0'; }, 3000);
   }
+  // Inline compose used for reply + quote. The mode picks the endpoint,
+  // placeholder, and button label; the UI shape is identical.
+  function openCompose(btn, mode) {
+    const bar = btn.closest('.lb-actions');
+    if (!bar) return;
+    const next = bar.nextElementSibling;
+    if (next && next.classList && next.classList.contains('lb-reply-compose') && next.dataset.lbComposeMode === mode) {
+      next.querySelector('textarea')?.focus();
+      return;
+    }
+    // Replace any open compose of a different mode.
+    if (next && next.classList && next.classList.contains('lb-reply-compose')) next.remove();
+    const uri = bar.dataset.lbPostUri;
+    const cid = bar.dataset.lbPostCid;
+    if (!uri || !cid) { showToast('Cannot ' + mode + ' — missing post identity'); return; }
+    const config = mode === 'quote'
+      ? { placeholder: 'Add your comment...', button: 'Quote', endpoint: '/api/interact/quote', counter: 'quote count' }
+      : { placeholder: 'Post your reply...', button: 'Reply', endpoint: '/api/interact/reply', counter: 'reply count' };
+    const wrap = document.createElement('div');
+    wrap.className = 'lb-reply-compose';
+    wrap.dataset.lbComposeMode = mode;
+    wrap.innerHTML = [
+      '<textarea placeholder="' + config.placeholder + '" maxlength="300" aria-label="' + config.button + ' text"></textarea>',
+      '<div class="lb-reply-actions">',
+        '<span class="lb-char-count">0 / 300</span>',
+        '<div style="display:flex;gap:0.35rem">',
+          '<button type="button" class="lb-btn lb-btn-secondary lb-compose-cancel">Cancel</button>',
+          '<button type="button" class="lb-btn lb-btn-primary lb-compose-send" disabled>' + config.button + '</button>',
+        '</div>',
+      '</div>',
+    ].join('');
+    bar.parentNode.insertBefore(wrap, bar.nextSibling);
+    const ta = wrap.querySelector('textarea');
+    const count = wrap.querySelector('.lb-char-count');
+    const send = wrap.querySelector('.lb-compose-send');
+    ta.focus();
+    ta.addEventListener('input', () => {
+      const n = ta.value.length;
+      count.textContent = n + ' / 300';
+      count.classList.toggle('is-over', n > 300);
+      send.disabled = !ta.value.trim() || n > 300;
+    });
+    ta.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') { wrap.remove(); }
+      if ((e.metaKey || e.ctrlKey) && e.key === 'Enter' && !send.disabled) { send.click(); }
+    });
+    wrap.querySelector('.lb-compose-cancel').addEventListener('click', () => wrap.remove());
+    send.addEventListener('click', async () => {
+      send.disabled = true;
+      try {
+        const res = await fetch(config.endpoint, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ uri, cid, text: ta.value.trim() }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || !data.ok) {
+          showToast(config.button + ' failed: ' + ((data && data.error) || ('HTTP ' + res.status)));
+          send.disabled = false;
+          return;
+        }
+        // Replies bump the reply count; quotes become a new top-level post
+        // so there's no count to bump locally.
+        if (mode === 'reply') {
+          const replyBtn = bar.querySelector('.lb-action-reply');
+          if (replyBtn) {
+            const c = replyBtn.querySelector('.lb-action-count');
+            if (c) c.textContent = (parseInt(c.textContent || '0', 10) || 0) + 1;
+          }
+        }
+        wrap.remove();
+        showToast(config.button === 'Reply' ? 'Reply posted' : 'Quote posted');
+      } catch (err) {
+        showToast(config.button + ' failed: ' + err.message);
+        send.disabled = false;
+      }
+    });
+  }
   async function handle(e){
     const btn = e.target.closest('.lb-action');
     if (!btn) return;
     const act = btn.dataset.lbAct;
-    if (!act || act === 'reply') return;  // reply UI not wired yet
+    if (!act) return;
+    if (act === 'reply' || act === 'quote') { e.preventDefault(); openCompose(btn, act); return; }
     e.preventDefault();
     const bar = btn.closest('.lb-actions');
     if (!bar) return;
@@ -2029,6 +2122,24 @@ const server = createServer(async (req, res) => {
           if (!r.ok) throw new Error(r.error);
           setHeaders(res, 200, "application/json");
           res.end(JSON.stringify({ ok: true }));
+          return;
+        }
+        if (action === "quote") {
+          if (!data.uri || !data.cid || !data.text) throw new Error("uri, cid, text required");
+          const rkey = generateTid();
+          const rec = {
+            $type: "app.bsky.feed.post",
+            text: String(data.text).slice(0, 3000),
+            createdAt: now,
+            embed: {
+              $type: "app.bsky.embed.record",
+              record: { uri: data.uri, cid: data.cid },
+            },
+          };
+          const r = await putRecordForSession(session, "app.bsky.feed.post", rkey, rec);
+          if (!r.ok) throw new Error(r.error);
+          setHeaders(res, 200, "application/json");
+          res.end(JSON.stringify({ ok: true, uri: r.uri, rkey }));
           return;
         }
         if (action === "reply") {

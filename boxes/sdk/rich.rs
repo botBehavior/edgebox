@@ -227,6 +227,11 @@ pub fn render_interaction_bar_raw(
         escape_html(&repost_rkey),
         repost_count,
     ));
+    // Quote (compose a new post that embeds the target). No viewer state —
+    // any number of quote-reposts can exist; we don't track the viewer's own.
+    out.push_str(
+        "<button type=\"button\" class=\"lb-action lb-action-quote\" data-lb-act=\"quote\" aria-label=\"Quote\">&#128221;</button>",
+    );
     out.push_str(&format!(
         "<button type=\"button\" class=\"lb-action lb-action-like{}\" data-lb-act=\"{}\" data-lb-rkey=\"{}\" aria-label=\"Like\">{} <span class=\"lb-action-count\">{}</span></button>",
         if liked { " is-active" } else { "" },
