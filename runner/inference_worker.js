@@ -365,16 +365,23 @@ async function handleAgentConfig(msg) {
     url: msg.url || null,
     owner: msg.owner || null,
   };
-  if (!_agentInstance) return;
-  // Re-instantiate with current serialized state + new config. Cheap (wasm
-  // init is ms) and preserves scratch/history/entries while refreshing
-  // owner_profile, actor_directory, pageData for the new page context.
-  const state = readAgentStateJson();
-  try {
-    await instantiateAgent({ restoredState: state ? JSON.parse(state) : null });
-  } catch (err) {
-    console.error("[agent] re-init on config failed:", err);
+  if (!_agentInstance) {
+    // Worker is still booting. The stored config will be picked up by
+    // the first instantiate via buildAgentConfig once agent.init's fetch
+    // completes.
+    return;
   }
+  // Mutate in place via an event the agent consumes. The wasm instance
+  // lives for the entire SPA session — no serialize/re-instantiate churn,
+  // no race windows. Everything except owner_* + actor_directory is
+  // preserved intact.
+  handleAgentUpdate({
+    type: "platform.page_context",
+    username: _agentHandle || "",
+    pageOwner: msg.owner || "",
+    actors: msg.actors || [],
+    pageData: msg.pageData || {},
+  });
 }
 
 function handleAgentUpdate(event) {

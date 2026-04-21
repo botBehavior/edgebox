@@ -501,6 +501,32 @@ fn actor_update(mut state: State, event: serde_json::Value) -> State {
             maybe_trigger_heartbeat(&mut state, event_type, &event);
         }
 
+        // --- Runtime: page context swap on SPA nav ---
+        //
+        // Replaces what used to happen via worker-side re-instantiation
+        // with config.restoredState. The worker now dispatches this event
+        // per nav instead, so the wasm instance lives for the entire SPA
+        // session. Scratch, action history, captured entries, tool
+        // results, and everything else in state are preserved intact —
+        // only the "current frame" (page owner, their profile + posts,
+        // and the actors mounted on this page) swaps.
+        //
+        // Payload mirrors the shape parse_page_data / build_directory_from_config
+        // already understand, so they're reused unchanged.
+        "platform.page_context" => {
+            let page_owner = event.get("pageOwner").and_then(|v| v.as_str()).unwrap_or("").to_string();
+            let username = event.get("username").and_then(|v| v.as_str()).unwrap_or(&state.username).to_string();
+            state.is_owner = !username.is_empty() && username == page_owner;
+            state.username = username;
+            state.page_owner = page_owner;
+            state.actor_directory = build_directory_from_config(&event);
+            let (owner_profile, owner_posts, owner_replies, owner_likes) = parse_page_data(&event);
+            state.owner_profile = owner_profile;
+            state.owner_posts = owner_posts;
+            state.owner_replies = owner_replies;
+            state.owner_likes = owner_likes;
+        }
+
         _ => {
             // Ignore unknown events. platform.* wildcard consumers would
             // otherwise capture noise; we subscribe explicitly above.
