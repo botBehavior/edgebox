@@ -29,7 +29,12 @@
       "type": "object",
       "properties": {
         "columns": { "type": "integer", "minimum": 1, "maximum": 24 },
-        "gap": { "type": "string", "maxLength": 20 }
+        "gap": { "type": "string", "maxLength": 20 },
+        "rowHeight": {
+          "type": "string",
+          "maxLength": 20,
+          "description": "Minimum CSS row height (e.g. '80px', '6rem'). Set to 'auto' to use intrinsic content height. Mirrors the DSLBox editor's per-cell pixel size so layouts visually match what the user sees during editing."
+        }
       }
     },
     "theme": {

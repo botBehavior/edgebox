@@ -47,6 +47,10 @@ struct LayoutNode {
 struct GridConfig {
     columns: Option<u32>,
     gap: Option<String>,
+    // Minimum row height for the saved Box's CSS grid, mirrors the editor's
+    // CELL_H constant so layouts visually match what the user sees during
+    // editing. "auto" (or empty) opts out and falls back to intrinsic rows.
+    row_height: Option<String>,
 }
 
 #[derive(Deserialize, Serialize, Clone)]
@@ -67,7 +71,7 @@ fn render_page(input: sdk::Input) -> String {
                     LayoutNode { node_type: "text".into(), class: Some("view".into()), limit: None, max_height: None, height: None, visible: Some(true), col: None, col_span: None, row: None, row_span: None, src: None, content: Some("Welcome".into()), font_size: Some("2rem".into()), color: None, text_align: Some("center".into()), font_weight: Some("bold".into()), font_style: None, url: None, label: None, image_url: None, title: None, artist: None, art_url: None, actor_id: None, actor_config: None, style: None },
                 ]
             });
-            LayoutSpec { box_type: "personal".into(), grid: Some(GridConfig { columns: Some(12), gap: Some("1rem".into()) }), theme: None, layout }
+            LayoutSpec { box_type: "personal".into(), grid: Some(GridConfig { columns: Some(12), gap: Some("1rem".into()), row_height: Some("80px".into()) }), theme: None, layout }
         }
     };
 
@@ -252,7 +256,9 @@ const state={
   dragState:null,
   resizeState:null
 };
-if(!state.spec.grid)state.spec.grid={columns:12,gap:'1rem'};
+if(!state.spec.grid)state.spec.grid={columns:12,gap:'1rem',rowHeight:'80px'};
+// Backfill rowHeight on layouts saved before the field existed so they match the editor.
+if(state.spec.grid&&state.spec.grid.rowHeight==null)state.spec.grid.rowHeight='80px';
 if(!state.spec.theme)state.spec.theme={};
 const COLS=state.spec.grid.columns||12;
 

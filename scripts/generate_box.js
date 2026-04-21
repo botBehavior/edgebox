@@ -392,14 +392,30 @@ ${inner}
     return inner;
   });
 
-  // Grid container open/close
+  // Grid container open/close.
+  //
+  // grid.rowHeight controls the minimum row height. The DSLBox editor draws
+  // each row at a fixed pixel height (CELL_H = 80px) so rowSpan visually
+  // controls cell height. The saved Box used to render rows as intrinsic
+  // (content-sized), which made small actors collapse and the layout looked
+  // very different from what the editor showed.
+  //
+  // Default to minmax(80px, auto) so editor preview and saved Box agree by
+  // default. Opt out with grid.rowHeight = "auto" (or "0", or empty string)
+  // to get the old intrinsic behavior. Authors can also pass a custom value
+  // like "120px" or "6rem".
   let gridOpen = "";
   let gridClose = "";
   if (hasGrid) {
     const cols = spec.grid.columns || 12;
     const gap = spec.grid.gap || "1rem";
+    const rowHeightRaw = spec.grid.rowHeight;
+    const rowHeight = rowHeightRaw === undefined ? "80px" : String(rowHeightRaw);
+    const autoRowsCss = (rowHeight && rowHeight !== "auto" && rowHeight !== "0")
+      ? `; grid-auto-rows:minmax(${rowHeight},auto)`
+      : "";
     gridOpen = `
-    html.push_str("<div style=\\"display:grid; grid-template-columns:repeat(${cols},1fr); gap:${gap}\\">");`;
+    html.push_str("<div style=\\"display:grid; grid-template-columns:repeat(${cols},1fr); gap:${gap}${autoRowsCss}\\">");`;
     gridClose = `
     html.push_str("</div>");`;
   }
