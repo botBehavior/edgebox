@@ -242,7 +242,7 @@ const catalog = {
       name: "Agent",
       description: "Autonomous agent — model lifecycle, ReAct reasoning, context capture, feed awareness, tool use. Pairs with ai-chat or any surface via agent.ask / agent.tell.",
       tags: ["agent", "reasoning", "inference"],
-      size: 177327,
+      size: 179573,
       author: "dist",
       class: "agent-surface",
       emits: ["inference.load", "inference.complete", "inference.interrupt", "actor.invoke", "agent.tell"],

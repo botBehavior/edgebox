@@ -528,7 +528,7 @@ fn actor_render(state: &State) -> ActorOutput {
             "type": "inference.complete",
             "requestId": state.request_id,
             "messages": [{ "role": "user", "content": prompt }],
-            "options": { "max_tokens": 150 }
+            "options": { "max_tokens": 256 }
         }));
     }
 
@@ -630,6 +630,16 @@ fn render_ready(html: &mut String, state: &State) {
         phase_color, phase_label
     ));
 
+    // Capability summary — always visible so the owner knows what the agent
+    // has access to before they ask. Single compact line.
+    let tool_count: usize = state.actor_directory.iter().map(|a| a.skills.len()).sum();
+    let feed_n = if state.feed_loaded { state.feed_posts.len() } else { 0 };
+    html.push_str(&format!(
+        "<div style=\"font-size:0.7rem;color:#6b7280;padding:0.15rem 0\">\
+         Access: <strong>{}</strong> feed posts &middot; <strong>{}</strong> events &middot; <strong>{}</strong> tool{}</div>",
+        feed_n, state.entries.len(), tool_count, if tool_count == 1 { "" } else { "s" }
+    ));
+
     if let Some(task) = &state.task {
         html.push_str(&format!(
             "<div style=\"font-size:0.8rem;color:#4b5563;padding:0.15rem 0\">Task: {}</div>",
@@ -698,22 +708,61 @@ fn render_ready(html: &mut String, state: &State) {
 
 fn compose_prompt(state: &State) -> String {
     let mut prompt = String::with_capacity(2048);
+
+    // Platform grounding: who/where the agent is, and what it has access to.
     prompt.push_str(&format!(
-        "You are an agent on @{}'s page. Think step by step, then act.\n\n",
-        state.page_owner
+        "You are the autonomous agent running on @{}'s linkBox page. linkBox is a \
+         federated social platform on atproto where each user's page is their own \
+         program. The user ({}) is chatting with you through an AI Chat surface on \
+         this page. Be a helpful personal assistant: answer directly, use the \
+         context below, and only perform actions when the user asks for them.\n\n",
+        state.page_owner, if state.is_owner { "the page owner" } else { "a visitor" }
     ));
+
+    // What the agent has access to, stated plainly so the model can self-describe.
+    let tool_count: usize = state.actor_directory.iter().map(|a| a.skills.len()).sum();
+    prompt.push_str("## What You Have Access To\n");
+    prompt.push_str(&format!(
+        "- Social feed: {} recent posts from the user's atproto follows\n",
+        if state.feed_loaded { state.feed_posts.len() } else { 0 }
+    ));
+    prompt.push_str(&format!(
+        "- Context events: {} captured platform events (visitors, new posts, catalog)\n",
+        state.entries.len()
+    ));
+    prompt.push_str(&format!(
+        "- Tools (other actors on the page): {} skills across {} actors\n",
+        tool_count, state.actor_directory.len()
+    ));
+    if !state.user_context.is_empty() {
+        prompt.push_str("- User-provided notes (see below)\n");
+    }
+    prompt.push('\n');
+
+    prompt.push_str("## How To Respond\n");
+    prompt.push_str("Format your response as exactly two lines:\n");
+    prompt.push_str("Thought: [brief reasoning]\n");
+    prompt.push_str("Action: [one action]\n\n");
     prompt.push_str("Actions:\n");
-    prompt.push_str("  CALL actor.skill param=value  — invoke an actor's skill\n");
-    prompt.push_str("  INSPECT actor                 — view an actor's current state\n");
-    prompt.push_str("  SAY text                      — send a message to the user\n");
+    prompt.push_str("  SAY text                      — reply to the user in chat (use for Q&A, explanations, greetings)\n");
+    prompt.push_str("  CALL actor.skill param=value  — invoke a tool actor (use when the user asks for an action)\n");
+    prompt.push_str("  INSPECT actor                 — read a tool actor's current state\n");
     prompt.push_str("  NOTE text                     — save a note to your scratch memory\n");
-    prompt.push_str("  WAIT                          — do nothing until next event\n\n");
-    prompt.push_str("Format your response as exactly two lines:\nThought: [your reasoning]\nAction: [one action]\n\n");
-    prompt.push_str("Example:\nThought: A visitor arrived, I should greet them.\nAction: SAY Welcome!\n\n");
-    prompt.push_str("Example:\nThought: I need to check the game state before moving.\nAction: INSPECT tictactoe\n\n");
+    prompt.push_str("  WAIT                          — do nothing until the next event\n\n");
+    prompt.push_str("Most of the time you should SAY. Only CALL when the user is asking you to do something.\n\n");
+
+    prompt.push_str("Example — general question:\n");
+    prompt.push_str("Thought: The user is asking what I can do. I'll summarize my capabilities.\n");
+    prompt.push_str("Action: SAY I'm your agent here — I can read your feed, watch visitors and platform events, and invoke tools you've installed. Ask me anything.\n\n");
+    prompt.push_str("Example — greeting a visitor:\n");
+    prompt.push_str("Thought: A visitor arrived, I should greet them.\n");
+    prompt.push_str("Action: SAY Welcome to the page!\n\n");
+    prompt.push_str("Example — acting on a request:\n");
+    prompt.push_str("Thought: The user asked me to play tictactoe.\n");
+    prompt.push_str("Action: CALL tictactoe.start_bot_game\n\n");
 
     if !state.actor_directory.is_empty() {
-        prompt.push_str("## Your Skills\n");
+        prompt.push_str("## Tools Available\n");
         for actor in &state.actor_directory {
             if actor.skills.is_empty() { continue; }
             prompt.push_str(&format!("- {}: {}\n", actor.id, actor.name));
@@ -723,6 +772,8 @@ fn compose_prompt(state: &State) -> String {
             prompt.push_str(&format!("  {}\n", skill_list.join(", ")));
         }
         prompt.push('\n');
+    } else {
+        prompt.push_str("## Tools Available\nNone — no tool actors installed on this page.\n\n");
     }
 
     if let Some(task) = &state.task {
