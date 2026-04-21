@@ -79,6 +79,26 @@ export async function getPostThread(uri, { depth = 1, parentHeight = 0 } = {}) {
   }
 }
 
+// Fetches a user's author feed via app.bsky.feed.getAuthorFeed (public,
+// unauthenticated). Returns the raw FeedViewPost[] — caller decides how to
+// filter (e.g. replies-only) and normalize. `filter` controls which subset
+// Bluesky surfaces: posts_no_replies, posts_with_replies, posts_with_media.
+export async function getAuthorFeed(actor, { limit = 25, filter = "posts_no_replies" } = {}) {
+  if (!actor) return [];
+  const url = new URL(`${APPVIEW_BASE}/xrpc/app.bsky.feed.getAuthorFeed`);
+  url.searchParams.set("actor", actor);
+  url.searchParams.set("limit", String(limit));
+  url.searchParams.set("filter", filter);
+  try {
+    const res = await fetch(url);
+    if (!res.ok) return [];
+    const data = await res.json();
+    return Array.isArray(data.feed) ? data.feed : [];
+  } catch {
+    return [];
+  }
+}
+
 // Fetches ProfileViewDetailed via Bluesky's public AppView. Returns a
 // flattened shape with counts, pinnedPost, and account creation date —
 // everything the default-atproto Box needs to render a rich profile for a

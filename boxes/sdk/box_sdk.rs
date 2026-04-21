@@ -11,6 +11,10 @@ pub struct Input {
     pub version: String,
     pub profile: Profile,
     pub posts: Vec<Post>,
+    #[serde(default)]
+    pub replies: Vec<Post>,
+    #[serde(default)]
+    pub likes: Vec<Post>,
     pub links: Vec<Link>,
     pub viewer: Viewer,
 }

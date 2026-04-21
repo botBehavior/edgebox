@@ -173,6 +173,69 @@ fn render_quote(embed: &Embed) -> String {
     out
 }
 
+// Full <article class="lb-post"> body: repost banner (if any), author chip,
+// title (if any), content with facet spans, embeds, time, interaction bar.
+// Mirrors the inline rendering the posts view used to do, so the posts view
+// and the feed view (tabs) emit identical post markup.
+pub fn render_post_article(post: &super::sdk::Post) -> String {
+    let mut html = String::with_capacity(512);
+    html.push_str("<article class=\"lb-post\">");
+    html.push_str(&render_repost_banner(post));
+    if let Some(author) = &post.author {
+        html.push_str("<header class=\"lb-post-author\">");
+        if let Some(avatar) = author.avatar_url.as_deref() {
+            if !avatar.is_empty() {
+                html.push_str(&format!(
+                    "<img class=\"lb-avatar\" src=\"{}\" alt=\"\">",
+                    sanitize_url(avatar),
+                ));
+            }
+        }
+        let display = author.display_name.as_deref().unwrap_or_else(|| author.handle.as_deref().unwrap_or(""));
+        if !display.is_empty() {
+            html.push_str(&format!("<span class=\"lb-name\">{}</span>", escape_html(display)));
+        }
+        if let Some(handle) = author.handle.as_deref() {
+            if !handle.is_empty() {
+                html.push_str(&format!(
+                    " <span class=\"lb-handle\">@{}</span>",
+                    escape_html(handle),
+                ));
+            }
+        }
+        html.push_str("</header>");
+    }
+    if !post.title.is_empty() {
+        html.push_str(&format!(
+            "<h2 class=\"lb-post-title\">{}</h2>",
+            escape_html(&post.title),
+        ));
+    }
+    if !post.content.is_empty() {
+        html.push_str("<p class=\"lb-post-content\">");
+        html.push_str(&render_post_content(&post.content, &post.facets));
+        html.push_str("</p>");
+    }
+    for embed in &post.embeds {
+        html.push_str(&render_embed(embed));
+    }
+    if !post.created_at.is_empty() {
+        html.push_str(&format!(
+            "<time class=\"lb-post-time\">{}</time>",
+            escape_html(&post.created_at),
+        ));
+    }
+    html.push_str(&render_interaction_bar(post));
+    html.push_str("</article>");
+    html
+}
+
+// Returns true if a post has at least one image embed. Used by the feed
+// view's Media tab to filter posts+replies by "has media".
+pub fn post_has_image_embed(post: &super::sdk::Post) -> bool {
+    post.embeds.iter().any(|e| e.embed_type == "image")
+}
+
 // Interaction bar: like / repost / reply buttons with hydrated counts and
 // viewer-state reflecting the user's existing likes/reposts. Clicks are
 // handled by client-side JS that POSTs to /api/interact/*.

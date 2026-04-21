@@ -8,7 +8,7 @@
 // absorbs this read load.
 
 import { listRecords, resolveIdentity, getRecord } from "../atproto/client.js";
-import { hydratePostViews, listReposts } from "../atproto/bsky.js";
+import { hydratePostViews, listReposts, getAuthorFeed } from "../atproto/bsky.js";
 import { MATTER_COLLECTIONS } from "./matter.js";
 import { normalizeBlueskyPost, normalizeLinkboxPost } from "./normalize.js";
 import { getProfileView, putProfileView } from "./cache.js";
@@ -124,6 +124,76 @@ export async function liveProfilePostsForDid(pdsUrl, did, { limit = 20, author =
   ];
   merged.sort((a, b) => (b.createdAt || "").localeCompare(a.createdAt || ""));
   return merged.slice(0, limit);
+}
+
+// Replies authored by a DID. Uses Bluesky's public AppView getAuthorFeed
+// with filter=posts_with_replies, then keeps only items whose record has a
+// `reply` field (the "with_replies" filter also includes non-reply posts).
+// Over-fetches to account for the post/reply mix, then trims to `limit`.
+export async function liveAuthorRepliesForDid(did, { limit = 20 } = {}) {
+  if (!did) return [];
+  const feed = await getAuthorFeed(did, { limit: limit * 3, filter: "posts_with_replies" });
+  const out = [];
+  for (const item of feed) {
+    const p = item?.post;
+    if (!p || !p.record?.reply) continue; // replies only
+    const post = normalizeBlueskyPost(p.record, {
+      authorDid: p.author?.did,
+      pdsUrl: null,
+      author: p.author ? {
+        did: p.author.did,
+        handle: p.author.handle,
+        displayName: p.author.displayName || p.author.handle,
+        avatarUrl: p.author.avatar || null,
+      } : null,
+      uri: p.uri,
+      cid: p.cid,
+      hydration: p, // full postView carries counts, embed, viewer state
+      hydrations: null,
+    });
+    out.push(post);
+    if (out.length >= limit) break;
+  }
+  return out;
+}
+
+// Posts liked by a DID. `app.bsky.feed.getActorLikes` requires auth (only
+// readable by the owner), so we list the public `app.bsky.feed.like`
+// records from the user's PDS instead, collect subject URIs, and batch-
+// hydrate each liked post via the AppView. The returned post carries the
+// ORIGINAL post's author and createdAt — the liking action's timestamp is
+// moved onto createdAt so the likes tab sorts by when the user liked.
+export async function liveAuthorLikesForDid(pdsUrl, did, { limit = 20 } = {}) {
+  if (!pdsUrl || !did) return [];
+  const { records } = await listRecords(pdsUrl, did, "app.bsky.feed.like", { limit });
+  const uris = records.map((r) => r.value?.subject?.uri).filter(Boolean);
+  if (uris.length === 0) return [];
+  const hydrations = await hydratePostViews(uris);
+  const out = [];
+  for (const r of records) {
+    const uri = r.value?.subject?.uri;
+    if (!uri) continue;
+    const h = hydrations.get(uri);
+    if (!h) continue;
+    const post = normalizeBlueskyPost(h.record, {
+      authorDid: h.author?.did,
+      pdsUrl: null,
+      author: h.author ? {
+        did: h.author.did,
+        handle: h.author.handle,
+        displayName: h.author.displayName || h.author.handle,
+        avatarUrl: h.author.avatar || null,
+      } : null,
+      uri: h.uri,
+      cid: h.cid,
+      hydration: h,
+      hydrations,
+    });
+    // Sort by WHEN the user liked it, not when the post was authored.
+    post.createdAt = r.value?.createdAt || post.createdAt;
+    out.push(post);
+  }
+  return out;
 }
 
 // Aggregate feed for a viewer. Fetches follows then fans out to each

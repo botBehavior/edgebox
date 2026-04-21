@@ -445,6 +445,24 @@ function viewContent(n){
       h+='</div></div>';
       return h;
     }
+    case'feed':{
+      const tabs=['Posts','Replies','Media','Likes'];
+      const activeName=n.defaultTab?n.defaultTab.charAt(0).toUpperCase()+n.defaultTab.slice(1):'Posts';
+      const posts=state.profile.posts||[];
+      let h='<div style="display:flex;flex-direction:column;height:100%;padding:4px 6px;font-size:0.75rem">';
+      h+='<div style="display:flex;gap:4px;border-bottom:1px solid rgba(0,0,0,0.1);padding-bottom:4px;flex-shrink:0">';
+      tabs.forEach(t=>{
+        const active=t===activeName;
+        h+='<span style="padding:2px 6px;color:'+(active?'var(--box-text)':'#888')+';font-weight:'+(active?'600':'400')+';border-bottom:2px solid '+(active?'var(--box-accent,#3b82f6)':'transparent')+';margin-bottom:-5px">'+t+'</span>';
+      });
+      h+='</div><div style="padding:6px 2px;flex:1;min-height:0;overflow:hidden">';
+      posts.slice(0,3).forEach((p,i)=>{
+        h+='<div style="padding:3px 0;'+(i===0?'font-weight:600':'')+';white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--box-text)">'+esc(p.title)+'</div>';
+      });
+      if(!posts.length)h+='<div style="color:#bbb;font-style:italic">No posts yet</div>';
+      h+='</div></div>';
+      return h;
+    }
     case'posts':{
       let h='<div style="padding:8px;font-size:0.8rem;height:100%;overflow:hidden">';
       const posts=state.profile.posts||[];
@@ -615,6 +633,11 @@ function showToolbar(){
     t2+='<div class="ft-row"><label>Limit</label><input class="ft-input" type="number" min="1" max="100" value="'+(n.limit||'')+'" placeholder="All" onchange="setProp('+si+',\'limit\',this.value?+this.value:undefined)" style="width:60px" title="Max number of posts to render; blank = all">';
     t2+='<label>Max height</label><input class="ft-input" value="'+(n.maxHeight||'').replace(/"/g,'&quot;')+'" placeholder="e.g. 400px" onchange="setProp('+si+',\'maxHeight\',this.value||undefined)" style="width:90px" title="If set, posts scroll inside this height"></div>';
   }
+  if(n.type==='feed'){
+    const cur=n.defaultTab||'posts';
+    const opt=(v,l)=>'<option value="'+v+'"'+(cur===v?' selected':'')+'>'+l+'</option>';
+    t2+='<div class="ft-row"><label>Default tab</label><select class="ft-select" onchange="setProp('+si+',\'defaultTab\',this.value)" title="Which tab is active on page load">'+opt('posts','Posts')+opt('replies','Replies')+opt('media','Media')+opt('likes','Likes')+'</select></div>';
+  }
 
   // Style controls (all types)
   t2+='<div class="ft-row"><label>Padding</label><select class="ft-select" onchange="setViewStyle('+si+',\'padding\',this.value||undefined)"><option value="">None</option><option value="0.5rem"'+(vs.padding==='0.5rem'?' selected':'')+'>S</option><option value="1rem"'+(vs.padding==='1rem'?' selected':'')+'>M</option><option value="1.5rem"'+(vs.padding==='1.5rem'?' selected':'')+'>Lg</option><option value="2rem"'+(vs.padding==='2rem'?' selected':'')+'>XL</option></select>';
@@ -655,6 +678,7 @@ function showAddPicker(x,y){
   // Mirrors how the Actor picker is already separated from the View picker.
   const categories=[
     {label:'Content',items:[
+      {type:'feed', icon:'&#128240;',label:'Feed'},
       {type:'posts',icon:'&#128196;',label:'Posts'},
       {type:'text', icon:'Aa',       label:'Text'},
       {type:'image',icon:'&#128247;',label:'Image'},
@@ -811,6 +835,7 @@ const VIEW_DEFAULTS={
   actor:   {colSpan:6,  rowSpan:1},
   banner:  {colSpan:12, rowSpan:2},
   identity:{colSpan:12, rowSpan:5},
+  feed:    {colSpan:12, rowSpan:5},
 };
 function addViewAt(type,x,y){
   const wrap=document.getElementById('canvas-wrap').getBoundingClientRect();

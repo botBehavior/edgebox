@@ -12,7 +12,7 @@ import {
 } from "./appview/cache.js";
 import { getBoxForIdentifier } from "./appview/boxes.js";
 import { getLayoutForIdentifier } from "./appview/layout.js";
-import { liveProfilePostsForDid } from "./appview/live.js";
+import { liveProfilePostsForDid, liveAuthorRepliesForDid, liveAuthorLikesForDid } from "./appview/live.js";
 import { getProfileDetails, hydratePostViews } from "./atproto/bsky.js";
 import { normalizeBlueskyPost } from "./appview/normalize.js";
 
@@ -84,12 +84,17 @@ async function fetchProfileFromAtproto(handle) {
     pdsUrl = doc ? pdsUrlFromDidDoc(doc) : null;
   }
   let posts = [];
+  let replies = [];
+  let likes = [];
   if (pdsUrl) {
-    try {
-      posts = await liveProfilePostsForDid(pdsUrl, did, { limit: 20 });
-    } catch {
-      posts = [];
-    }
+    const [postsRes, repliesRes, likesRes] = await Promise.all([
+      liveProfilePostsForDid(pdsUrl, did, { limit: 20 }).catch(() => []),
+      liveAuthorRepliesForDid(did, { limit: 20 }).catch(() => []),
+      liveAuthorLikesForDid(pdsUrl, did, { limit: 20 }).catch(() => []),
+    ]);
+    posts = postsRes;
+    replies = repliesRes;
+    likes = likesRes;
   }
   if (posts.length === 0) {
     try {
@@ -141,6 +146,8 @@ async function fetchProfileFromAtproto(handle) {
     joinedAt: details?.joinedAt || null,
     pinnedPost,
     posts,
+    replies,
+    likes,
     links: view.links || [],
   };
 }

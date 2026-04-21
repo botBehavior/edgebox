@@ -285,3 +285,93 @@ test("generateBoxSource: validateLayout accepts identity type", () => {
   });
   assert.equal(v.valid, true, v.error);
 });
+
+// --- Feed view ---
+
+test("generateBoxSource: feed fragment emits four radio inputs + four panels", () => {
+  const src = generateBoxSource({
+    boxType: "personal",
+    grid: { columns: 12 },
+    layout: [{ type: "feed", col: 1, colSpan: 12, row: 1, rowSpan: 5 }],
+  });
+  assert.match(src, /id=\\"lb-feed-0-posts\\"/);
+  assert.match(src, /id=\\"lb-feed-0-replies\\"/);
+  assert.match(src, /id=\\"lb-feed-0-media\\"/);
+  assert.match(src, /id=\\"lb-feed-0-likes\\"/);
+  assert.match(src, /class=\\"lb-feed-panel lb-feed-panel-posts\\"/);
+  assert.match(src, /class=\\"lb-feed-panel lb-feed-panel-replies\\"/);
+  assert.match(src, /class=\\"lb-feed-panel lb-feed-panel-media\\"/);
+  assert.match(src, /class=\\"lb-feed-panel lb-feed-panel-likes\\"/);
+});
+
+test("generateBoxSource: feed defaults to posts tab when defaultTab absent", () => {
+  const src = generateBoxSource({
+    boxType: "personal",
+    grid: { columns: 12 },
+    layout: [{ type: "feed", col: 1, colSpan: 12, row: 1, rowSpan: 5 }],
+  });
+  assert.match(src, /id=\\"lb-feed-0-posts\\" checked/);
+  assert.doesNotMatch(src, /id=\\"lb-feed-0-replies\\" checked/);
+});
+
+test("generateBoxSource: feed defaultTab=replies marks replies radio checked", () => {
+  const src = generateBoxSource({
+    boxType: "personal",
+    grid: { columns: 12 },
+    layout: [{ type: "feed", col: 1, colSpan: 12, row: 1, rowSpan: 5, defaultTab: "replies" }],
+  });
+  assert.match(src, /id=\\"lb-feed-0-replies\\" checked/);
+  assert.doesNotMatch(src, /id=\\"lb-feed-0-posts\\" checked/);
+});
+
+test("generateBoxSource: feed media panel filters by image-embed helper", () => {
+  const src = generateBoxSource({
+    boxType: "personal",
+    grid: { columns: 12 },
+    layout: [{ type: "feed", col: 1, colSpan: 12, row: 1, rowSpan: 5 }],
+  });
+  assert.match(src, /input\.posts\.iter\(\)\.chain\(input\.replies\.iter\(\)\)\.filter\(\|p\| post_has_image_embed\(p\)\)/);
+});
+
+test("generateBoxSource: feed renders likes panel from input.likes", () => {
+  const src = generateBoxSource({
+    boxType: "personal",
+    grid: { columns: 12 },
+    layout: [{ type: "feed", col: 1, colSpan: 12, row: 1, rowSpan: 5 }],
+  });
+  assert.match(src, /for post in &input\.likes/);
+});
+
+test("generateBoxSource: feed emits inline <style> with per-instance :checked rules", () => {
+  const src = generateBoxSource({
+    boxType: "personal",
+    grid: { columns: 12 },
+    layout: [{ type: "feed", col: 1, colSpan: 12, row: 1, rowSpan: 5 }],
+  });
+  // :checked selector mentions the unique id.
+  assert.match(src, /#lb-feed-0-posts:checked ~ \.lb-feed-panels \.lb-feed-panel-posts/);
+  assert.match(src, /#lb-feed-0-likes:checked ~ \.lb-feed-tabs label\[for=lb-feed-0-likes\]/);
+});
+
+test("generateBoxSource: two feed views get distinct radio group names", () => {
+  const src = generateBoxSource({
+    boxType: "personal",
+    grid: { columns: 12 },
+    layout: [
+      { type: "feed", col: 1, colSpan: 12, row: 1, rowSpan: 5 },
+      { type: "feed", col: 1, colSpan: 12, row: 6, rowSpan: 5 },
+    ],
+  });
+  assert.match(src, /name=\\"lb-feed-0\\"/);
+  assert.match(src, /name=\\"lb-feed-1\\"/);
+  assert.match(src, /id=\\"lb-feed-1-posts\\"/);
+});
+
+test("generateBoxSource: validateLayout accepts feed type", () => {
+  const v = validateLayout({
+    boxType: "personal",
+    grid: { columns: 12 },
+    layout: [{ type: "feed", col: 1, colSpan: 12, row: 1, rowSpan: 5 }],
+  });
+  assert.equal(v.valid, true, v.error);
+});

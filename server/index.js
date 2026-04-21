@@ -128,7 +128,20 @@ button:focus-visible,a:focus-visible,input:focus-visible,textarea:focus-visible{
 .lb-identity-stats{display:flex;flex-wrap:wrap;gap:0.75rem;font-size:0.875rem;color:var(--lb-text-secondary,#6b7280);margin-top:0.5rem;align-items:center}
 .lb-identity-stats strong{color:var(--lb-text,#1f2937);font-weight:600}
 .lb-identity-joined{margin-left:auto}
-.lb-identity-pinned{margin-top:0.75rem;border-top:2px solid var(--lb-accent,var(--lb-primary,#3b82f6))}
+.lb-identity-pinned{margin-top:0.75rem;padding-top:0.5rem;border-top:1px solid var(--lb-border,#e5e7eb)}
+.lb-identity-pinned::before{content:"Pinned";display:block;font-size:0.7rem;color:var(--lb-text-secondary,#6b7280);text-transform:uppercase;letter-spacing:0.06em;margin-bottom:0.5rem;font-weight:600}
+
+/* Feed composite — tabbed Posts/Replies/Media/Likes via pure-CSS radio tabs.
+   Per-instance :checked rules are emitted inline per feed view so multiple
+   feed views in the same Box keep independent tab state. */
+.lb-feed{display:flex;flex-direction:column;min-height:0}
+.lb-feed > input[type=radio]{position:absolute;opacity:0;pointer-events:none}
+.lb-feed-tabs{display:flex;gap:0.25rem;border-bottom:1px solid var(--lb-border,#e5e7eb);flex-shrink:0}
+.lb-feed-tabs label{cursor:pointer;padding:0.5rem 0.875rem;color:var(--lb-text-secondary,#6b7280);border-bottom:2px solid transparent;margin-bottom:-1px;font-size:0.9rem;user-select:none;transition:color 0.12s}
+.lb-feed-tabs label:hover{color:var(--lb-text,#1f2937)}
+.lb-feed-panels{flex:1 1 auto;min-height:0;position:relative;overflow:hidden}
+.lb-feed-panel{display:none;flex-direction:column;gap:0.75rem;padding:0.75rem 0;position:absolute;inset:0;overflow-y:auto}
+.lb-feed-panel:empty::after{content:"Nothing here yet";display:block;padding:2rem;text-align:center;color:var(--lb-text-tertiary,#9ca3af);font-size:0.9rem}
 
 /* Fit-to-cell contract: views and actors occupy their cell exactly.
    Flex chain: cell → view-fragment or [data-actor] mount → inner root.
@@ -643,6 +656,8 @@ async function handleProfile(req, res, username, session) {
       pinnedPost: profile.pinnedPost || null,
     },
     posts: profile.posts,
+    replies: profile.replies || [],
+    likes: profile.likes || [],
     links: profile.links,
     viewer: { isOwner: session?.handle === username },
   });

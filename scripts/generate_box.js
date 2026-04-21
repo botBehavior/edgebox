@@ -13,7 +13,7 @@ import { fileURLToPath } from "node:url";
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const ROOT_DIR = join(__dirname, "..");
 
-const VALID_TYPES = new Set(["text", "image", "posts", "link", "music", "actor", "banner", "identity"]);
+const VALID_TYPES = new Set(["text", "image", "posts", "link", "music", "actor", "banner", "identity", "feed"]);
 
 /**
  * Escape a string for embedding inside a Rust string literal.
@@ -113,45 +113,80 @@ const FRAGMENTS = {
     if !input.posts.is_empty() {
         html.push_str("${sectionOpen}");
         for post in ${iter} {
-            html.push_str("<article class=\\"lb-post\\">");
-            html.push_str(&render_repost_banner(post));
-            if let Some(author) = &post.author {
-                html.push_str("<header class=\\"lb-post-author\\">");
-                if let Some(avatar) = author.avatar_url.as_deref() {
-                    if !avatar.is_empty() {
-                        html.push_str(&format!("<img class=\\"lb-avatar\\" src=\\"{}\\" alt=\\"\\">", sanitize_url(avatar)));
-                    }
-                }
-                let display = author.display_name.as_deref().unwrap_or_else(|| author.handle.as_deref().unwrap_or(""));
-                if !display.is_empty() {
-                    html.push_str(&format!("<span class=\\"lb-name\\">{}</span>", escape_html(display)));
-                }
-                if let Some(handle) = author.handle.as_deref() {
-                    if !handle.is_empty() {
-                        html.push_str(&format!(" <span class=\\"lb-handle\\">@{}</span>", escape_html(handle)));
-                    }
-                }
-                html.push_str("</header>");
-            }
-            if !post.title.is_empty() {
-                html.push_str(&format!("<h2 class=\\"lb-post-title\\">{}</h2>", escape_html(&post.title)));
-            }
-            if !post.content.is_empty() {
-                html.push_str("<p class=\\"lb-post-content\\">");
-                html.push_str(&render_post_content(&post.content, &post.facets));
-                html.push_str("</p>");
-            }
-            for embed in &post.embeds {
-                html.push_str(&render_embed(embed));
-            }
-            if !post.created_at.is_empty() {
-                html.push_str(&format!("<time class=\\"lb-post-time\\">{}</time>", escape_html(&post.created_at)));
-            }
-            html.push_str(&render_interaction_bar(post));
-            html.push_str("</article>");
+            html.push_str(&render_post_article(post));
         }
         html.push_str("</section>");
     }`;
+  },
+
+  feed: (node, index) => {
+    // Composite tabbed view: Posts / Replies / Media / Likes.
+    // Pure-CSS tabs via hidden radio inputs + :checked ~ selectors.
+    // Each feed instance gets a unique idx-suffixed radio group so multiple
+    // feed views in the same layout keep independent tab state.
+    const idx = index != null ? index : 0;
+    const allowed = ["posts", "replies", "media", "likes"];
+    const defaultTab = allowed.includes(node.defaultTab) ? node.defaultTab : "posts";
+    const cb = (name) => (name === defaultTab ? " checked" : "");
+    const n = (name) => `lb-feed-${idx}-${name}`;
+    const instanceStyle = [
+      `#${n("posts")}:checked ~ .lb-feed-panels .lb-feed-panel-posts`,
+      `#${n("replies")}:checked ~ .lb-feed-panels .lb-feed-panel-replies`,
+      `#${n("media")}:checked ~ .lb-feed-panels .lb-feed-panel-media`,
+      `#${n("likes")}:checked ~ .lb-feed-panels .lb-feed-panel-likes`,
+    ].join(",") + `{display:flex}` +
+      [
+        `#${n("posts")}:checked ~ .lb-feed-tabs label[for=${n("posts")}]`,
+        `#${n("replies")}:checked ~ .lb-feed-tabs label[for=${n("replies")}]`,
+        `#${n("media")}:checked ~ .lb-feed-tabs label[for=${n("media")}]`,
+        `#${n("likes")}:checked ~ .lb-feed-tabs label[for=${n("likes")}]`,
+      ].join(",") + `{color:var(--lb-text,#1f2937);border-bottom-color:var(--lb-accent,var(--lb-primary,#3b82f6))}`;
+
+    return `
+    // Feed — tabbed posts/replies/media/likes
+    html.push_str("<section class=\\"lb-feed\\" data-feed=\\"${idx}\\">");
+    html.push_str("<input type=\\"radio\\" name=\\"lb-feed-${idx}\\" id=\\"${n("posts")}\\"${cb("posts")}>");
+    html.push_str("<input type=\\"radio\\" name=\\"lb-feed-${idx}\\" id=\\"${n("replies")}\\"${cb("replies")}>");
+    html.push_str("<input type=\\"radio\\" name=\\"lb-feed-${idx}\\" id=\\"${n("media")}\\"${cb("media")}>");
+    html.push_str("<input type=\\"radio\\" name=\\"lb-feed-${idx}\\" id=\\"${n("likes")}\\"${cb("likes")}>");
+    html.push_str("<nav class=\\"lb-feed-tabs\\">");
+    html.push_str("<label for=\\"${n("posts")}\\">Posts</label>");
+    html.push_str("<label for=\\"${n("replies")}\\">Replies</label>");
+    html.push_str("<label for=\\"${n("media")}\\">Media</label>");
+    html.push_str("<label for=\\"${n("likes")}\\">Likes</label>");
+    html.push_str("</nav>");
+    html.push_str("<style>${instanceStyle}</style>");
+    html.push_str("<div class=\\"lb-feed-panels\\">");
+
+    // Posts
+    html.push_str("<section class=\\"lb-feed-panel lb-feed-panel-posts\\">");
+    for post in &input.posts {
+        html.push_str(&render_post_article(post));
+    }
+    html.push_str("</section>");
+
+    // Replies
+    html.push_str("<section class=\\"lb-feed-panel lb-feed-panel-replies\\">");
+    for post in &input.replies {
+        html.push_str(&render_post_article(post));
+    }
+    html.push_str("</section>");
+
+    // Media (union of posts + replies, filter to those with image embeds)
+    html.push_str("<section class=\\"lb-feed-panel lb-feed-panel-media\\">");
+    for post in input.posts.iter().chain(input.replies.iter()).filter(|p| post_has_image_embed(p)) {
+        html.push_str(&render_post_article(post));
+    }
+    html.push_str("</section>");
+
+    // Likes
+    html.push_str("<section class=\\"lb-feed-panel lb-feed-panel-likes\\">");
+    for post in &input.likes {
+        html.push_str(&render_post_article(post));
+    }
+    html.push_str("</section>");
+
+    html.push_str("</div></section>");`;
   },
 
   identity: (_node) => {
@@ -218,37 +253,12 @@ const FRAGMENTS = {
     }
     html.push_str("</div>");
 
-    // Pinned post (optional)
+    // Pinned post (optional) — wrap the shared article renderer so the
+    // pinned post gets its own accent top-border via .lb-identity-pinned.
     if let Some(ref pinned) = input.profile.pinned_post {
-        html.push_str("<article class=\\"lb-post lb-identity-pinned\\">");
-        if let Some(author) = &pinned.author {
-            html.push_str("<header class=\\"lb-post-author\\">");
-            if let Some(avatar) = author.avatar_url.as_deref() {
-                if !avatar.is_empty() {
-                    html.push_str(&format!("<img class=\\"lb-avatar\\" src=\\"{}\\" alt=\\"\\">", sanitize_url(avatar)));
-                }
-            }
-            let display = author.display_name.as_deref().unwrap_or_else(|| author.handle.as_deref().unwrap_or(""));
-            if !display.is_empty() {
-                html.push_str(&format!("<span class=\\"lb-name\\">{}</span>", escape_html(display)));
-            }
-            if let Some(handle) = author.handle.as_deref() {
-                if !handle.is_empty() {
-                    html.push_str(&format!(" <span class=\\"lb-handle\\">@{}</span>", escape_html(handle)));
-                }
-            }
-            html.push_str("</header>");
-        }
-        if !pinned.content.is_empty() {
-            html.push_str("<p class=\\"lb-post-content\\">");
-            html.push_str(&render_post_content(&pinned.content, &pinned.facets));
-            html.push_str("</p>");
-        }
-        for embed in &pinned.embeds {
-            html.push_str(&render_embed(embed));
-        }
-        html.push_str(&render_interaction_bar(pinned));
-        html.push_str("</article>");
+        html.push_str("<div class=\\"lb-identity-pinned\\">");
+        html.push_str(&render_post_article(pinned));
+        html.push_str("</div>");
     }
 
     html.push_str("</div></section>");`;
@@ -475,8 +485,8 @@ export function generateBoxSource(spec) {
   const theme = resolveTheme(spec.theme);
 
   // Generate View fragments with optional grid wrappers + per-View styling
-  const fragments = visibleNodes.map((node) => {
-    const inner = FRAGMENTS[node.type](node);
+  const fragments = visibleNodes.map((node, index) => {
+    const inner = FRAGMENTS[node.type](node, index);
     const viewStyle = buildViewStyle(node);
 
     if (hasGrid && node.col != null) {
@@ -602,7 +612,7 @@ mod rich;
 
 use escape::{escape_html, sanitize_url};
 #[allow(unused_imports)]
-use rich::{render_post_content, render_embed, render_interaction_bar, render_repost_banner, format_count};
+use rich::{render_post_content, render_embed, render_interaction_bar, render_repost_banner, render_post_article, post_has_image_embed, format_count};
 use sdk::Input;
 
 fn render_page(input: Input) -> String {
