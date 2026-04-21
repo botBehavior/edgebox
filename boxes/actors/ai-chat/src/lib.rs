@@ -1,10 +1,11 @@
-// AI Chat Actor — Conversational interface to the inference service.
-// Fork of the P2P chat actor: same UI shell, but the "peer" is the LLM.
-// Streams tokens as assistant messages, maintains conversation history as context.
-// Dual render: owner gets full chat, visitor sees read-only recent exchange.
+// AI Chat Actor — a pure UI surface over the runtime agent.
 //
-// Requires user consent before downloading the model (~3 GB).
-// Shows progress stages: importing → tokenizer → downloading → compiling → ready.
+// Since the runtime-native agent now lives in the shared inference worker
+// (see runner/inference_worker.js + runner/agent_client.js), ai-chat no
+// longer runs inference directly. It emits agent.ask for user messages,
+// consumes agent.tell for replies, and consumes agent.status to render
+// model lifecycle state. Consent + load UI are rendered here too, and
+// clicks on Enable-AI forward as agent.consent commands.
 
 #[path = "../../../../boxes/actor-sdk/actor_sdk.rs"]
 mod sdk;
@@ -43,25 +44,25 @@ struct Message {
 struct State {
     messages: Vec<Message>,
     input: String,
-    streaming_text: String,
     generating: bool,
-    request_id: String,
-    request_counter: u32,
     is_owner: bool,
     username: String,
     page_owner: String,
-    /// Model awareness (agent-core owns loading, we just check status)
+    /// From agent.status: "off" | "loading" | "importing" | "tokenizer" |
+    /// "model" | "warmup" | "ready" | "error".
+    model_status: String,
     model_ready: bool,
+    load_detail: String,
+    /// Whether the consent button has been clicked; prevents flash between
+    /// click and the first agent.status update.
+    consent_pending: bool,
     error: String,
-    /// Conversation management
+    /// Publish-as-matter flow.
     published: bool,
     publish_pending: bool,
-    /// System prompt (configurable by the owner)
-    system_prompt: String,
-    /// Whether the `agent` actor is present — routes user input through it
-    /// via agent.ask instead of calling inference directly. The agent owns
-    /// its own context, so ai-chat no longer tracks agent_context.
-    has_agent: bool,
+    /// One-shot command flag — cleared at top of every update.
+    emit_consent: bool,
+    emit_ask: Option<String>,
 }
 
 fn actor_init(config: serde_json::Value) -> State {
@@ -73,39 +74,33 @@ fn actor_init(config: serde_json::Value) -> State {
         .unwrap_or("").to_string();
     let page_owner = config.get("pageOwner").and_then(|v| v.as_str())
         .unwrap_or("").to_string();
-    let system_prompt = config.get("systemPrompt").and_then(|v| v.as_str())
-        .unwrap_or("You are a helpful assistant on a edgeBox page. Be concise and friendly.")
-        .to_string();
-    // hasAgent is injected by browser_runner when the `agent` actor is
-    // mounted on the same page. When true, ai-chat routes user messages
-    // to the agent via agent.ask and waits for agent.tell; when false,
-    // it falls back to direct inference (same flow as before).
-    let has_agent = config.get("hasAgent").and_then(|v| v.as_bool()).unwrap_or(false);
 
     State {
         messages: Vec::new(),
         input: String::new(),
-        streaming_text: String::new(),
         generating: false,
-        request_id: String::new(),
-        request_counter: 0,
         is_owner,
         username,
         page_owner,
+        model_status: "off".to_string(),
         model_ready: false,
+        load_detail: String::new(),
+        consent_pending: false,
         error: String::new(),
         published: false,
         publish_pending: false,
-        system_prompt,
-        has_agent,
+        emit_consent: false,
+        emit_ask: None,
     }
 }
 
 fn actor_update(mut state: State, event: serde_json::Value) -> State {
     let event_type = event.get("type").and_then(|v| v.as_str()).unwrap_or("");
 
-    // Clear one-shot flag
+    // Clear one-shot flags
     state.publish_pending = false;
+    state.emit_consent = false;
+    state.emit_ask = None;
 
     match event_type {
         "input" => {
@@ -120,40 +115,23 @@ fn actor_update(mut state: State, event: serde_json::Value) -> State {
             match target {
                 "send" => {
                     let text = state.input.trim().to_string();
-                    if !text.is_empty() && !state.generating {
+                    if !text.is_empty() && !state.generating && state.model_ready {
                         state.messages.push(Message {
                             role: Role::User,
-                            text,
+                            text: text.clone(),
                         });
                         state.input.clear();
                         state.error.clear();
                         state.generating = true;
-                        state.streaming_text.clear();
-                        if !state.has_agent {
-                            // Direct inference path sets a request_id it
-                            // will match against its own inference.* events.
-                            // With an agent, request_id stays empty — the
-                            // agent owns its own inference cycle.
-                            state.request_counter += 1;
-                            state.request_id = format!("ai-{}", state.request_counter);
-                        }
+                        state.emit_ask = Some(text);
                     }
                 }
-                "stop" => {
-                    if state.generating {
-                        if !state.streaming_text.is_empty() {
-                            state.messages.push(Message {
-                                role: Role::Assistant,
-                                text: state.streaming_text.clone(),
-                            });
-                        }
-                        state.streaming_text.clear();
-                        state.generating = false;
-                    }
+                "consent" => {
+                    state.consent_pending = true;
+                    state.emit_consent = true;
                 }
                 "clear" => {
                     state.messages.clear();
-                    state.streaming_text.clear();
                     state.generating = false;
                     state.error.clear();
                     state.published = false;
@@ -165,56 +143,10 @@ fn actor_update(mut state: State, event: serde_json::Value) -> State {
                 _ => {}
             }
         }
-        "inference.token" => {
-            let req_id = event.get("requestId").and_then(|r| r.as_str()).unwrap_or("");
-            if req_id == state.request_id && state.generating {
-                let token = event.get("token").and_then(|t| t.as_str()).unwrap_or("");
-                state.streaming_text = token.to_string();
-            }
-        }
-        "inference.result" => {
-            let req_id = event.get("requestId").and_then(|r| r.as_str()).unwrap_or("");
-            if req_id == state.request_id {
-                let text = event.get("text").and_then(|t| t.as_str()).unwrap_or("");
-                let final_text = if text.is_empty() { state.streaming_text.clone() } else { text.to_string() };
-                if !final_text.is_empty() {
-                    state.messages.push(Message {
-                        role: Role::Assistant,
-                        text: final_text,
-                    });
-                }
-                state.streaming_text.clear();
-                state.generating = false;
-            }
-        }
-        "inference.error" => {
-            let req_id = event.get("requestId").and_then(|r| r.as_str()).unwrap_or("");
-            if req_id == state.request_id {
-                let err = event.get("error").and_then(|e| e.as_str()).unwrap_or("Unknown error");
-                state.error = err.to_string();
-                state.generating = false;
-            }
-        }
-        "inference.status" => {
-            // Just track ready/error — agent-core handles loading UX
-            let status = event.get("status").and_then(|s| s.as_str()).unwrap_or("");
-            match status {
-                "ready" => {
-                    state.model_ready = true;
-                }
-                "error" => {
-                    state.model_ready = false;
-                    if let Some(err) = event.get("error").and_then(|e| e.as_str()) {
-                        state.error = err.to_string();
-                    }
-                }
-                _ => {}
-            }
-        }
         "agent.tell" => {
-            // Reply from the agent. role="assistant" → append as assistant
-            // message and stop waiting. role="status" (optional) → ignored
-            // for now; future polish could render as an ephemeral status.
+            // Reply from the runtime agent. role="assistant" → append as
+            // assistant message and stop waiting. role="status" → ignored
+            // for now (future: ephemeral status line above the input).
             let text = event.get("text").and_then(|t| t.as_str()).unwrap_or("");
             let role = event.get("role").and_then(|r| r.as_str()).unwrap_or("assistant");
             if role == "assistant" && !text.is_empty() {
@@ -223,7 +155,53 @@ fn actor_update(mut state: State, event: serde_json::Value) -> State {
                     text: text.to_string(),
                 });
                 state.generating = false;
-                state.streaming_text.clear();
+            }
+        }
+        "agent.status" => {
+            // modelStatus ∈ {off, importing, tokenizer, model, warmup, ready, error}
+            // phase is ignored here (shown on /agent); generating drives the
+            // in-flight spinner.
+            if let Some(m) = event.get("modelStatus").and_then(|v| v.as_str()) {
+                state.model_status = m.to_string();
+                state.model_ready = m == "ready";
+                if m == "ready" || m == "error" {
+                    state.consent_pending = false;
+                }
+            }
+            if let Some(g) = event.get("generating").and_then(|v| v.as_bool()) {
+                // Follow worker-reported generating only when it's true;
+                // local state already clears generating on agent.tell.
+                if g { state.generating = true; }
+            }
+        }
+        "load.progress" => {
+            // Bridged through agent_client so ai-chat can render progress
+            // inline without subscribing to the raw inference channel.
+            if let Some(p) = event.get("progress") {
+                if let Some(status) = p.get("status").and_then(|s| s.as_str()) {
+                    state.load_detail = status.to_string();
+                }
+                if let Some(loaded) = p.get("loaded").and_then(|l| l.as_u64()) {
+                    if let Some(total) = p.get("total").and_then(|t| t.as_u64()) {
+                        if total > 0 {
+                            let pct = loaded * 100 / total;
+                            let file = p.get("file").and_then(|f| f.as_str()).unwrap_or("");
+                            state.load_detail = if file.is_empty() {
+                                format!("{}%", pct)
+                            } else {
+                                format!("{}: {}%", file, pct)
+                            };
+                        }
+                    }
+                }
+            }
+        }
+        "load.error" => {
+            state.model_status = "error".to_string();
+            state.model_ready = false;
+            state.consent_pending = false;
+            if let Some(err) = event.get("error").and_then(|e| e.as_str()) {
+                state.error = err.to_string();
             }
         }
         "publish.success" => {}
@@ -244,39 +222,40 @@ fn actor_render(state: &State) -> ActorOutput {
     html.push_str("<div style=\"padding:0.75rem 1rem;border-bottom:1px solid #e5e7eb;background:#fafafa;flex-shrink:0\">");
     html.push_str("<div style=\"display:flex;align-items:center;justify-content:space-between\">");
     html.push_str("<span style=\"font-weight:600;font-size:0.95rem\">AI Chat</span>");
-
-    if state.generating {
-        html.push_str("<span style=\"font-size:0.8rem;color:#8b5cf6\">&#x25CF; generating</span>");
-    } else if state.model_ready {
-        html.push_str("<span style=\"font-size:0.8rem;color:#16a34a\">&#x25CF; ready</span>");
-    } else {
-        html.push_str("<span style=\"font-size:0.8rem;color:#9ca3af\">&#x25CF; waiting</span>");
-    }
+    let (dot_color, dot_label) = status_badge(state);
+    html.push_str(&format!(
+        "<span style=\"font-size:0.8rem;color:{}\">&#x25CF; {}</span>",
+        dot_color, dot_label
+    ));
     html.push_str("</div></div>");
 
     // Main content area
     html.push_str("<div style=\"flex:1;overflow-y:auto;padding:0.75rem 1rem;display:flex;flex-direction:column;gap:0.5rem\">");
 
     if !state.is_owner {
-        // Visitor view
+        // Visitor view — just a placeholder.
         html.push_str("<div style=\"flex:1;display:flex;align-items:center;justify-content:center;color:#6b7280;font-size:0.9rem\">");
         html.push_str("AI-powered chat");
         html.push_str("</div>");
-    } else if !state.model_ready && state.messages.is_empty() {
-        // Model not loaded — point to agent-core
-        html.push_str("<div style=\"flex:1;display:flex;align-items:center;justify-content:center;flex-direction:column;gap:0.5rem;color:#6b7280\">");
-        html.push_str("<div style=\"font-size:1.5rem\">&#x2728;</div>");
-        html.push_str("<div style=\"font-size:0.85rem\">Enable AI in the Agent panel</div>");
-        html.push_str("<div style=\"font-size:0.75rem;color:#9ca3af\">Load the model to start chatting</div>");
-        html.push_str("</div>");
+    } else if state.model_status == "off" && !state.consent_pending {
+        // Consent flow — model not downloaded yet.
+        render_consent(&mut html);
+    } else if is_loading_status(&state.model_status) || state.consent_pending {
+        // Loading progress — same stages as the old agent tile.
+        render_loading(&mut html, state);
+    } else if state.model_status == "error" {
+        html.push_str(&format!(
+            "<div style=\"flex:1;display:flex;align-items:center;justify-content:center;color:#dc2626;font-size:0.85rem;text-align:center;padding:1rem\">{}</div>",
+            escape_html(if state.error.is_empty() { "Model failed to load." } else { &state.error })
+        ));
     } else {
-        // Chat view (works even before model ready if there are messages)
+        // Chat view.
         render_chat_messages(&mut html, state);
     }
 
     html.push_str("</div>");
 
-    // Input area (only when model is ready and owner)
+    // Input area only when model is ready and owner.
     if state.is_owner && state.model_ready {
         render_input_area(&mut html, state);
     }
@@ -285,52 +264,14 @@ fn actor_render(state: &State) -> ActorOutput {
 
     // --- Commands ---
 
-    // When an agent is present, route the latest user message through it.
-    // The agent's reasoning loop handles inference; we wait for agent.tell.
-    if state.has_agent && state.generating && state.streaming_text.is_empty() && state.request_id.is_empty() {
-        if let Some(last) = state.messages.last() {
-            if last.role == Role::User {
-                commands.push(serde_json::json!({
-                    "type": "agent.ask",
-                    "instruction": last.text,
-                }));
-            }
-        }
+    if state.emit_consent {
+        commands.push(serde_json::json!({ "type": "agent.consent" }));
     }
 
-    // Direct inference fallback (no agent installed)
-    if state.generating && state.streaming_text.is_empty() && !state.has_agent {
-        let mut chat_messages: Vec<serde_json::Value> = Vec::new();
-        let sys = state.system_prompt.clone();
-        if !sys.is_empty() {
-            chat_messages.push(serde_json::json!({
-                "role": "system",
-                "content": sys,
-            }));
-        }
-        // Send last N turns to keep prompt size bounded.
-        // A 2B model loses coherence with too much context anyway.
-        let max_turns = 6; // 3 user + 3 assistant messages
-        let start = if state.messages.len() > max_turns {
-            state.messages.len() - max_turns
-        } else {
-            0
-        };
-        for msg in &state.messages[start..] {
-            let role = match msg.role {
-                Role::User => "user",
-                Role::Assistant => "assistant",
-            };
-            chat_messages.push(serde_json::json!({
-                "role": role,
-                "content": msg.text,
-            }));
-        }
+    if let Some(instr) = &state.emit_ask {
         commands.push(serde_json::json!({
-            "type": "inference.complete",
-            "messages": chat_messages,
-            "requestId": state.request_id,
-            "options": { "max_tokens": 512 }
+            "type": "agent.ask",
+            "instruction": instr,
         }));
     }
 
@@ -358,6 +299,98 @@ fn actor_render(state: &State) -> ActorOutput {
     }
 
     ActorOutput { html, commands }
+}
+
+fn status_badge(state: &State) -> (&'static str, &'static str) {
+    if state.generating {
+        ("#8b5cf6", "thinking")
+    } else if state.model_ready {
+        ("#16a34a", "ready")
+    } else if state.model_status == "error" {
+        ("#dc2626", "error")
+    } else if is_loading_status(&state.model_status) || state.consent_pending {
+        ("#f59e0b", "loading")
+    } else {
+        ("#9ca3af", "off")
+    }
+}
+
+fn is_loading_status(s: &str) -> bool {
+    matches!(s, "loading" | "importing" | "tokenizer" | "model" | "warmup")
+}
+
+fn render_consent(html: &mut String) {
+    html.push_str("<div style=\"flex:1;display:flex;align-items:center;justify-content:center;flex-direction:column;gap:0.5rem;padding:1rem;text-align:center\">");
+    html.push_str("<div style=\"font-size:1.5rem\">&#x2728;</div>");
+    html.push_str("<div style=\"font-size:0.9rem;font-weight:500;color:#1f2937\">Enable AI</div>");
+    html.push_str("<div style=\"font-size:0.75rem;color:#6b7280;line-height:1.4;max-width:320px\">Downloads <strong>Gemma 4</strong> (~3 GB) to run locally via WebGPU. No data is sent to servers. Cached after the first load.</div>");
+    html.push_str("<button data-actor-event='{\"type\":\"click\",\"target\":\"consent\"}' style=\"margin-top:0.5rem;padding:0.4rem 1.25rem;border:none;border-radius:6px;background:#2563eb;color:#fff;font-size:0.85rem;cursor:pointer\">Load Model</button>");
+    html.push_str("</div>");
+}
+
+fn render_loading(html: &mut String, state: &State) {
+    let stages = [
+        ("importing", "Import library"),
+        ("tokenizer", "Load tokenizer"),
+        ("model", "Download model"),
+        ("warmup", "Compile shaders"),
+    ];
+    html.push_str("<div style=\"flex:1;padding:1rem;display:flex;flex-direction:column;justify-content:center\">");
+    html.push_str("<div style=\"font-size:0.85rem;font-weight:500;color:#1f2937;margin-bottom:0.75rem;text-align:center\">Loading AI...</div>");
+    for (stage_id, label) in &stages {
+        let is_current = state.model_status == *stage_id;
+        let is_done = is_stage_complete(&state.model_status, stage_id);
+        let (icon, col) = if is_done {
+            ("&#x2713;", "#16a34a")
+        } else if is_current {
+            ("&#x25CB;", "#2563eb")
+        } else {
+            ("&#x25CB;", "#d1d5db")
+        };
+        let fw = if is_current { "600" } else { "400" };
+        html.push_str(&format!(
+            "<div style=\"display:flex;align-items:center;gap:0.4rem;padding:0.2rem 0;font-size:0.8rem;color:{};font-weight:{}\">{} {}</div>",
+            col, fw, icon, label
+        ));
+        if is_current && !state.load_detail.is_empty() {
+            let pct = extract_percentage(&state.load_detail);
+            if *stage_id == "model" && pct > 0 {
+                html.push_str(&format!(
+                    "<div style=\"margin:0.25rem 0 0.15rem 1.1rem;height:6px;background:#e5e7eb;border-radius:3px;overflow:hidden\"><div style=\"height:100%;width:{}%;background:#2563eb;border-radius:3px;transition:width 0.3s\"></div></div>",
+                    pct
+                ));
+            }
+            html.push_str(&format!(
+                "<div style=\"padding-left:1.1rem;font-size:0.7rem;color:#6b7280\">{}</div>",
+                escape_html(&state.load_detail)
+            ));
+        }
+    }
+    html.push_str("</div>");
+}
+
+fn is_stage_complete(current: &str, stage: &str) -> bool {
+    let order = ["importing", "tokenizer", "model", "warmup", "ready"];
+    let cur_idx = order.iter().position(|&s| s == current).unwrap_or(0);
+    let stage_idx = order.iter().position(|&s| s == stage).unwrap_or(99);
+    cur_idx > stage_idx
+}
+
+fn extract_percentage(s: &str) -> u32 {
+    let mut num = 0u32;
+    let mut in_num = false;
+    for c in s.chars() {
+        if c.is_ascii_digit() {
+            in_num = true;
+            num = num * 10 + (c as u32 - '0' as u32);
+        } else if c == '%' && in_num {
+            return if num > 100 { 100 } else { num };
+        } else {
+            in_num = false;
+            num = 0;
+        }
+    }
+    0
 }
 
 /// Minimal markdown: **bold**, `inline code`, ```code blocks```.
@@ -441,17 +474,15 @@ fn render_chat_messages(html: &mut String, state: &State) {
         ));
     }
 
-    // Streaming response
+    // Generating indicator. The worker streams tokens into its own state;
+    // ai-chat only sees the final assistant message via agent.tell. Show a
+    // simple spinner in the meantime. (Future: worker emits agent.tell with
+    // role="status" for in-flight streaming if we want tokens here.)
     if state.generating {
         html.push_str("<div style=\"display:flex;flex-direction:column;align-items:flex-start\">");
-        html.push_str("<div style=\"max-width:80%;padding:0.5rem 0.75rem;border-radius:12px 12px 12px 2px;background:#f3f4f6;color:#1f2937;font-size:0.9rem;word-break:break-word;white-space:pre-wrap\">");
-        if state.streaming_text.is_empty() {
-            html.push_str("<span style=\"color:#9ca3af\">Thinking</span>");
-            html.push_str("<span style=\"display:inline-block;width:2px;height:1em;background:var(--lb-thinking,#8b5cf6);vertical-align:text-bottom;margin-left:4px;animation:lb-blink 1s steps(2) infinite\"></span>");
-        } else {
-            html.push_str(&escape_html(&state.streaming_text));
-            html.push_str("<span style=\"display:inline-block;width:2px;height:1em;background:var(--lb-thinking,#8b5cf6);vertical-align:text-bottom;margin-left:2px;animation:lb-blink 1s steps(2) infinite\"></span>");
-        }
+        html.push_str("<div style=\"max-width:80%;padding:0.5rem 0.75rem;border-radius:12px 12px 12px 2px;background:#f3f4f6;color:#1f2937;font-size:0.9rem\">");
+        html.push_str("<span style=\"color:#9ca3af\">Thinking</span>");
+        html.push_str("<span style=\"display:inline-block;width:2px;height:1em;background:var(--lb-thinking,#8b5cf6);vertical-align:text-bottom;margin-left:4px;animation:lb-blink 1s steps(2) infinite\"></span>");
         html.push_str("</div>");
         html.push_str("<div style=\"font-size:0.65rem;color:#9ca3af;margin-top:2px\">ai</div>");
         html.push_str("</div>");
@@ -477,11 +508,14 @@ fn render_input_area(html: &mut String, state: &State) {
         if state.generating { " disabled" } else { "" },
     ));
 
-    if state.generating {
-        html.push_str("<button data-actor-event='{\"type\":\"click\",\"target\":\"stop\"}' style=\"padding:0.5rem 1rem;border:none;border-radius:8px;background:#dc2626;color:#fff;font-size:0.9rem;font-weight:500;cursor:pointer\">Stop</button>");
-    } else {
-        html.push_str("<button data-actor-event='{\"type\":\"click\",\"target\":\"send\"}' style=\"padding:0.5rem 1rem;border:none;border-radius:8px;background:#2563eb;color:#fff;font-size:0.9rem;font-weight:500;cursor:pointer\">Send</button>");
-    }
+    // No Stop button yet — the worker agent owns the inference lifecycle
+    // and ai-chat can't synchronously interrupt from here. Can add a
+    // "cancel" that emits agent.interrupt later.
+    let send_disabled = if state.generating { " disabled style=\"opacity:0.5\"" } else { "" };
+    html.push_str(&format!(
+        "<button data-actor-event='{{\"type\":\"click\",\"target\":\"send\"}}' style=\"padding:0.5rem 1rem;border:none;border-radius:8px;background:#2563eb;color:#fff;font-size:0.9rem;font-weight:500;cursor:pointer\"{}>Send</button>",
+        send_disabled,
+    ));
     html.push_str("</div>");
 
     // Action row

@@ -215,6 +215,15 @@ async function initActors(container) {
       continue;
     }
 
+    // The runtime agent lives in the shared worker (see agent_client.js).
+    // If an old layout still references data-actor="agent", render empty
+    // and skip — the worker agent is already doing the real work.
+    if (actorId === "agent") {
+      el.innerHTML = "";
+      console.info('[edgebox] skipping data-actor="agent" mount — runtime agent is worker-resident now');
+      continue;
+    }
+
     try {
       // Enrich config with viewer's username (from edgebox-data or nav)
       let config;
@@ -246,38 +255,11 @@ async function initActors(container) {
             actorConsumes = actorMeta.consumes || [];
             actorAutonomy = actorMeta.autonomy || {};
           }
-          // Pass full actors list to the agent (and legacy agent-reason)
-          // for skill-directory building.
-          if (actorId === "agent" || actorId === "agent-reason") {
+          // Legacy agent-reason still reads its directory here. The new
+          // runtime agent (worker-resident) gets its config via agent_client
+          // from app.js — browser_runner doesn't inject anything for it.
+          if (actorId === "agent-reason") {
             config.actors = userData.actors || [];
-          }
-          // Give the agent awareness of the page owner's data — profile
-          // (bio, counts, pinned post), own posts, replies, and likes.
-          // Pulled from #edgebox-data (the Box's input) since that's
-          // already server-rendered and authoritative.
-          if (actorId === "agent") {
-            try {
-              const box = dataEl ? JSON.parse(dataEl.textContent) : null;
-              if (box) {
-                config.pageData = {
-                  profile: box.profile || {},
-                  posts: (box.posts || []).slice(0, 10),
-                  replies: (box.replies || []).slice(0, 10),
-                  likes: (box.likes || []).slice(0, 10),
-                  links: box.links || [],
-                };
-              }
-            } catch {}
-          }
-          // ai-chat routes user input through the agent when present.
-          // hasAgent covers both the new `agent` and the legacy `agent-reason`
-          // so users mid-migration don't break. ai-chat's new protocol
-          // (agent.ask / agent.tell) only matches the new agent; users with
-          // the legacy agent-reason should keep the pre-rescope ai-chat.
-          if (actorId === "ai-chat") {
-            const actors = userData.actors || [];
-            config.hasAgent = actors.some((a) => a.id === "agent");
-            config.hasReasoning = actors.some((a) => a.id === "agent-reason");
           }
         } catch {}
       }
@@ -487,35 +469,16 @@ function executeCommand(cmd, actorInstance, actorEl) {
           if (bridge) bridge.interruptInference();
         });
         break;
-      case "agent.directive.send":
-        // Legacy: emitted by agent-reason. Kept for backward compat with
-        // users on the pre-consolidation stack.
-        if (cmd.directive) {
-          dispatchPlatformEvent({ type: "agent.directive", ...cmd.directive });
-        }
-        break;
-      case "agent.context.update":
-        // Legacy: emitted by agent-context. Kept for backward compat.
-        if (cmd.context !== undefined) {
-          dispatchPlatformEvent({ type: "agent.context.update", context: cmd.context });
-        }
-        break;
       case "agent.ask":
-        // ai-chat → agent: user instruction. One of the two events in the
-        // new brain+surface protocol.
+        // Surface (ai-chat, etc.) forwards user instruction to the worker
+        // agent via agent_client. No more platform-event dispatch.
         if (cmd.instruction) {
-          dispatchPlatformEvent({ type: "agent.ask", instruction: cmd.instruction });
+          import("/runner/agent_client.js").then((agent) => agent.ask(cmd.instruction)).catch(() => {});
         }
         break;
-      case "agent.tell":
-        // agent → ai-chat (or future surfaces): assistant reply or status.
-        if (cmd.text) {
-          dispatchPlatformEvent({
-            type: "agent.tell",
-            text: cmd.text,
-            role: cmd.role || "assistant",
-          });
-        }
+      case "agent.consent":
+        // Surface's consent button → worker agent loads the model.
+        import("/runner/agent_client.js").then((agent) => agent.consent()).catch(() => {});
         break;
       case "actor.invoke":
         if (cmd.targetActor && cmd.event) {
@@ -873,17 +836,22 @@ function dispatchPlatformEvent(event) {
   }
 }
 
-// --- Runtime agent tool-request handler ------------------------------------
+// --- Runtime agent main-thread bridges --------------------------------------
 //
-// The worker-resident agent asks the main thread to invoke actors on the
-// current page via agent.tool_request. We resolve targetActor against
-// mounted actors, run update, extract a text summary, and send back
-// agent.tool_result via agent_client. Same extract/routing logic as
-// actor.invoke's toolCallId path above, but the requester lives in a worker.
-let _agentToolHandlerInstalled = false;
+// Three pieces of plumbing between main thread and the worker-resident agent:
+//
+// 1. tool_request handler — the agent asks us to invoke an actor on the
+//    current page; we resolve targetActor, run update, extract a text
+//    summary, send agent.tool_result back.
+// 2. onTell → platform event — the agent's assistant replies become
+//    platform events so any actor consuming "agent.tell" sees them.
+// 3. onStatus → platform event — modelStatus/phase/generating updates are
+//    broadcast as "agent.status" platform events + "load.progress"/
+//    "load.error" for surfaces that render progress detail.
+let _agentBridgeInstalled = false;
 async function ensureAgentToolHandler() {
-  if (_agentToolHandlerInstalled) return;
-  _agentToolHandlerInstalled = true;
+  if (_agentBridgeInstalled) return;
+  _agentBridgeInstalled = true;
   try {
     const agent = await import("/runner/agent_client.js");
     agent.onToolRequest(async (req) => {
@@ -904,9 +872,30 @@ async function ensureAgentToolHandler() {
         agent.sendToolResult({ toolCallId, actorId: targetActor, result: e.message || "Actor error", ok: false });
       }
     });
+    // Tell from the agent → dispatch as platform event so ai-chat (and any
+    // other consumer of agent.tell) sees it.
+    agent.onTell((text, role) => {
+      dispatchPlatformEvent({ type: "agent.tell", text, role });
+    });
+    // Status updates from the agent → fan out as two events:
+    //   agent.status  — phase/modelStatus/generating for surfaces showing
+    //                   model + reasoning state
+    //   load.progress / load.error — bridged from underlying inference
+    //                   lifecycle (relayed through agent_client) so ai-chat
+    //                   can render consent + progress inline
+    agent.onStatus((status, raw) => {
+      dispatchPlatformEvent({
+        type: "agent.status",
+        phase: status.phase,
+        modelStatus: status.modelStatus,
+        generating: status.generating,
+      });
+      if (raw && (raw.type === "load.progress" || raw.type === "load.error")) {
+        dispatchPlatformEvent(raw);
+      }
+    });
   } catch (err) {
-    // agent_client unavailable (rare) — tool-request path just won't resolve
-    console.warn("[edgebox] agent tool-request handler setup failed:", err);
+    console.warn("[edgebox] agent bridge setup failed:", err);
   }
 }
 // Export cleanup functions for SPA lifecycle (app.js calls these on navigation)

@@ -151,14 +151,14 @@
       "id": "ai-chat",
       "wasm": "actors/ai-chat.wasm",
       "name": "AI Chat",
-      "description": "Conversational AI interface — streams inference responses in a chat UI. Pairs with the agent actor via agent.ask/agent.tell, or falls back to direct inference when no agent is present.",
+      "description": "Conversational surface over the runtime agent. Emits agent.ask for user messages, consumes agent.tell / agent.status for replies and model lifecycle. Renders the consent + load UI inline.",
       "tags": ["agent", "inference", "chat"],
-      "size": 109701,
+      "size": 107611,
       "author": "dist",
       "class": "agent-surface",
-      "emits": ["inference.complete", "inference.interrupt", "agent.ask", "matter.publish"],
-      "consumes": ["inference.token", "inference.result", "inference.error", "inference.status", "agent.tell"],
-      "autonomy": { "inference.*": "auto", "agent.ask": "auto", "matter.publish": "confirm" },
+      "emits": ["agent.ask", "agent.consent", "matter.publish"],
+      "consumes": ["agent.tell", "agent.status", "load.progress", "load.error"],
+      "autonomy": { "agent.ask": "auto", "agent.consent": "auto", "matter.publish": "confirm" },
       "requires": { "services": ["inference"] },
       "renderMode": "dual",
       "visibility": "public",
@@ -269,32 +269,6 @@
       "visibility": "public",
       "skills": [],
       "state_summary": "reasoning phase, current task, action history, scratch memory"
-    },
-    {
-      "id": "agent",
-      "wasm": "actors/agent.wasm",
-      "name": "Agent",
-      "description": "Autonomous agent — model lifecycle, ReAct reasoning, context capture, feed awareness, tool use. Pairs with ai-chat or any surface via agent.ask / agent.tell.",
-      "tags": ["agent", "reasoning", "inference"],
-      "size": 196098,
-      "author": "dist",
-      "class": "agent-surface",
-      "emits": ["inference.load", "inference.complete", "inference.interrupt", "actor.invoke", "agent.tell"],
-      "consumes": ["platform.tick", "platform.visitor", "platform.catalog", "platform.matter", "platform.feed", "inference.token", "inference.result", "inference.error", "inference.status", "agent.tool.result", "agent.ask"],
-      "autonomy": { "inference.*": "auto", "actor.invoke": "auto", "agent.tell": "auto" },
-      "requires": { "services": ["inference"] },
-      "renderMode": "dual",
-      "visibility": "public",
-      "skills": [
-        {
-          "name": "ask",
-          "description": "Send an instruction to the agent. Kicks off a reasoning cycle; agent may call tools, post replies, or take other actions.",
-          "params": { "instruction": "the question or command" },
-          "event": { "type": "agent.ask", "instruction": "{instruction}" },
-          "returns": "Agent response (summarized as a tool result)"
-        }
-      ],
-      "state_summary": "phase, task, feed posts, context entries, action history, model status"
     }
   ]
 }
