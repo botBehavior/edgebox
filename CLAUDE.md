@@ -323,40 +323,50 @@ When WebGPU is unavailable, the worker echoes the prompt back word-by-word with 
 ### Inference-Aware Actors
 
 - **prompt** (`boxes/actors/prompt/`) — Minimal PoC: single text input, emits `inference.complete`, renders streamed output
-- **ai-chat** (`boxes/actors/ai-chat/`) — Full chat interface: multi-turn conversation, token streaming with blinking cursor, simple markdown in responses (**bold**, `code`), save conversation as Matter, dual render, accepts `agent.directive` from agent-reason
-- **agent-reason** (`boxes/actors/agent-reason/`) — ReAct reasoning engine, emits `inference.complete` for autonomous reasoning loops
+- **ai-chat** (`boxes/actors/ai-chat/`) — Chat surface: multi-turn conversation, token streaming, markdown rendering, save conversation as Matter. Pairs with `agent` via `agent.ask`/`agent.tell`; falls back to direct inference when no agent is installed.
+- **agent** (`boxes/actors/agent/`) — Unified brain: model lifecycle, ReAct reasoning, context capture, feed awareness, tool use.
 
-## Agent Framework — Skills, Reasoning, and Tool Protocol
+## Agent Framework — Brain + Surface Split
 
-The agent framework enables autonomous AI behavior on any user's page. Actors are tools/skills the agent can invoke; the agent reasons via a ReAct loop and acts through the existing command bus.
+Two actors, one clean protocol between them. `agent` is the brain (owns model, reasoning, context, feed). `ai-chat` is the surface (UI, user input). They talk via two events; future surfaces (voice, silent automation) implement the same contract.
 
 ### Architecture
 
 ```
-agent-core (heartbeat controller)
-├── Owns model lifecycle (consent, loading, status)
-├── Classifies events: high-signal → trigger reasoning, low-signal → accumulate
-├── Emits agent.heartbeat to agent-reason (with cooldown)
-└── Configurable event routing subscriptions
+ai-chat (surface)                           agent (brain)
+  ├── User input / output UI          ←→     ├── Model lifecycle (consent, load, status)
+  ├── Emits: agent.ask                        ├── ReAct reasoning (5 cycles/task)
+  └── Consumes: agent.tell                    ├── Context capture (platform events + user)
+                                              ├── Feed awareness (from platform.feed)
+                                              ├── Tool use via actor.invoke + toolCallId
+                                              ├── Emits: agent.tell (reply to surface)
+                                              ├── Emits: inference.load/complete/interrupt
+                                              ├── Emits: actor.invoke (to tools)
+                                              └── Consumes: platform.*, inference.*,
+                                                           agent.tool.result, agent.ask
 
-agent-reason (ReAct reasoning engine)
-├── Receives heartbeats, composes prompt with actor directory + task + observations
-├── Runs inference → parses Thought/Action output
-├── 5 actions: CALL (tool invoke), INSPECT, SAY, NOTE, WAIT
-├── Multi-step chaining (up to 5 cycles per heartbeat)
-├── Owner: simplified/detail toggle. Visitor: activity feed
-└── Scratch memory + persistent task state
-
-agent-context (data aggregation)
-├── Captures platform events + user-pasted context
-├── Emits agent.context.update to ai-chat
-└── Simplified/detail toggle
-
-ai-chat (conversational surface)
-├── Human chat interface + receives SAY from agent-reason
-├── Multi-turn with streaming, markdown rendering
-└── Model awareness (shows "Enable AI" when model not loaded)
+                          tool actors (tictactoe, compose, etc.)
+                                    ↑
+                       agent → actor.invoke { toolCallId }
+                       browser_runner extracts rendered summary
+                                    ↓
+                       agent ← agent.tool.result { toolCallId }
 ```
+
+No broadcast bus between agent sub-components — everything is in-process state transitions. No echo loops because each cross-actor event has exactly one emitter and one consumer.
+
+### Cross-actor event contract
+
+| Direction | Event | Fields |
+|---|---|---|
+| surface → agent | `agent.ask` | `instruction: string` |
+| agent → surface | `agent.tell` | `text: string`, `role: "assistant" \| "status"` |
+
+Any UI that implements this pair (voice, silent automation, etc.) can replace ai-chat without touching the agent.
+
+### Legacy stack (deprecated)
+
+`agent-core` + `agent-reason` + `agent-context` + `feed-context` remain installable for backward compatibility but are marked deprecated in the dist manifest. They will be removed in a future cycle. Known issue: `agent-reason` has an echo loop on self-emitted `agent.directive.send` — fixed in the new `agent`.
 
 ### Skill Schema
 
@@ -387,16 +397,18 @@ The `event` field is a template with `{param}` placeholders — the platform sub
 
 ### Heartbeat System
 
-agent-core classifies incoming events as high-signal (visitor, directive — trigger reasoning) or low-signal (catalog, matter — accumulate). Minimum cooldown between heartbeats tracked via platform.tick counter. `agent.tool.result` always forwarded for chain continuation.
+The agent classifies incoming events as high-signal (visitor, agent.ask — trigger reasoning) or low-signal (catalog, matter — accumulate as context). Cooldown is tracked via `platform.tick` counter. `agent.tool.result` events continue the reasoning chain without re-triggering heartbeat.
 
 ### External Agent API
 
 `POST /@username/agent/invoke` — authenticated endpoint for external agents to invoke skills:
 
 ```json
-{ "actorId": "tictactoe", "skill": "make_move", "params": { "cell": "4" } }
-→ { "ok": true, "result": "Board updated: X at center" }
+{ "actorId": "agent", "skill": "ask", "params": { "instruction": "summarize my feed" } }
+→ { "ok": true, "result": "<agent reply summary>" }
 ```
+
+Also still works for any actor's skill — e.g. `{ "actorId": "tictactoe", "skill": "make_move", "params": { "cell": "4" } }`.
 
 Discovery via `GET /@username/manifest` (public, includes skills and state_summary).
 
