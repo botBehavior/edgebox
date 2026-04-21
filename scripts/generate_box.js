@@ -95,9 +95,18 @@ const FRAGMENTS = {
       : "&input.posts";
     // Rich rendering: author chip, content with facet spans (links/mentions/tags),
     // embeds (images/external cards/quotes). Plain-text fallback when no facets.
-    // When `maxHeight` is set, wrap in a scroll container sized to that value.
-    const maxHeight = typeof node.maxHeight === "string" ? node.maxHeight : null;
-    const sectionOpen = maxHeight
+    //
+    // Scroll behavior: the cell wrapper has overflow:hidden so the View can't
+    // push the row taller than its rowSpan allocation. Posts therefore default
+    // to scrolling INSIDE the cell, sized from rowSpan × the editor's CELL_H
+    // (80px) minus one gap. Authors can override with an explicit maxHeight
+    // (or set "auto" to disable scroll and accept clipping).
+    const explicitMax = typeof node.maxHeight === "string" ? node.maxHeight : null;
+    const rs = node.rowSpan || 1;
+    const fallbackMax = `${Math.max(80, rs * 80 - 16)}px`;
+    const maxHeight = explicitMax || fallbackMax;
+    const useScroll = maxHeight !== "auto" && maxHeight !== "" && maxHeight !== "0";
+    const sectionOpen = useScroll
       ? `<section class=\\"lb-posts lb-posts-scroll\\" style=\\"--lb-posts-max:${escapeRustString(maxHeight)}\\">`
       : `<section class=\\"lb-posts\\">`;
     return `
@@ -376,8 +385,14 @@ export function generateBoxSource(spec) {
       const cs = node.colSpan || 1;
       const row = node.row || 1;
       const rs = node.rowSpan || 1;
+      // min-height:0 lets the cell shrink below its intrinsic min-content
+      // (CSS grid quirk — without this, a cell with overflowing content pushes
+      // the row taller and inflates every other cell sharing the row).
+      // overflow:hidden enforces the rowSpan-derived size; content-heavy
+      // Views (posts, etc.) opt back into scroll inside their own section.
+      const cellBase = `min-height:0;overflow:hidden;`;
       return `
-    html.push_str("<div style=\\"grid-column:${col}/span ${cs}; grid-row:${row}/span ${rs}${viewStyle}\\">");
+    html.push_str("<div style=\\"grid-column:${col}/span ${cs}; grid-row:${row}/span ${rs};${cellBase}${viewStyle.replace(/^;/, '')}\\">");
 ${inner}
     html.push_str("</div>");`;
     }
