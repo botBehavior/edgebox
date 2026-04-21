@@ -42,6 +42,7 @@ const STATIC_FILES = {
   "/runner/inference_worker.js": { path: join(ROOT_DIR, "runner", "inference_worker.js"), type: "text/javascript" },
   "/runner/inference_bridge.js": { path: join(ROOT_DIR, "runner", "inference_bridge.js"), type: "text/javascript" },
   "/runner/agent_client.js": { path: join(ROOT_DIR, "runner", "agent_client.js"), type: "text/javascript" },
+  "/runner/agent_page.js": { path: join(ROOT_DIR, "runner", "agent_page.js"), type: "text/javascript" },
   // Runtime agent wasm — served directly (not via marketplace) so the worker
   // can fetch it regardless of marketplace registration.
   "/runner/agent.wasm": { path: join(ROOT_DIR, "data", "boxes", "dist", "actors", "agent.wasm"), type: "application/wasm" },
@@ -1050,6 +1051,29 @@ for (const el of mounts) {
   const userData = await getUserData(session);
   setHeaders(res, 200, "text/html; charset=utf-8");
   res.end(buildPage("Feed — edgeBox", nav, content, userData));
+}
+
+// --- Agent page ---
+
+async function handleAgentPage(req, res, session) {
+  if (!session) {
+    res.writeHead(302, { Location: "/login" });
+    res.end();
+    return;
+  }
+
+  const nav = renderNav(session, "/agent");
+  const content = `<div id="edgebox-agent-root" style="max-width:780px;margin:1rem auto;padding:0 1rem;font-family:system-ui,sans-serif">
+  <div style="color:#9ca3af;padding:2rem 0;text-align:center">Loading agent state...</div>
+</div>
+<script type="module">
+  import { renderAgentPage } from '/runner/agent_page.js';
+  renderAgentPage(document.getElementById('edgebox-agent-root'));
+</script>`;
+
+  const userData = await getUserData(session);
+  setHeaders(res, 200, "text/html; charset=utf-8");
+  res.end(buildPage("Agent — edgeBox", nav, content, userData));
 }
 
 // --- Static + Wasm ---
@@ -2546,6 +2570,11 @@ const server = createServer(async (req, res) => {
 
     if (url === "/feed" || url.startsWith("/feed?")) {
       await handleFeed(req, res, session);
+      return;
+    }
+
+    if (url === "/agent" || url.startsWith("/agent?")) {
+      await handleAgentPage(req, res, session);
       return;
     }
 

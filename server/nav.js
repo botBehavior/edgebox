@@ -18,10 +18,15 @@ export function renderNav(session, currentPath) {
 
   if (session) {
     const u = escapeHtml(session.handle);
+    // Runtime agent status dot — driven by runner/app.js subscribing to
+    // agent_client.onStatus. Starts gray ("off"); turns green on ready,
+    // amber on loading/thinking, red on error. Click → /agent.
+    const agentDot = `<a href="/agent" id="edgebox-agent-status" title="Agent status — click for detail" style="color:#9ca3af;text-decoration:none;font-size:0.9rem;padding:0 0.25rem" data-agent-phase="idle" data-model-status="off">&#x25CF;</a>`;
     links = `<a href="/@${u}"${isActive("/@" + u)}>My Box</a>` +
       `<a href="/@${u}/edit"${isActive("/@" + u + "/edit")}>Edit</a>` +
       links +
       `<span style="flex:1"></span>` +
+      agentDot +
       `<span style="color:#aaa;font-size:0.85rem">@${u}</span>` +
       `<form method="POST" action="/auth/logout" style="margin:0;display:inline">` +
       `<button type="submit">Logout</button></form>`;

@@ -107,6 +107,8 @@ async function navigateTo(url, { pushState = true } = {}) {
   if (nav !== null) {
     const navEl = document.getElementById("edgebox-nav");
     if (navEl) navEl.outerHTML = nav;
+    // Re-apply last agent status color to the newly-inserted dot.
+    updateAgentDot();
   }
 
   // 8. Swap content
@@ -614,9 +616,51 @@ async function startAgent() {
     agent.init({ handle });
     // Push initial page context (current page profile + installed actors).
     forwardPageContextToAgent(agent);
+    // Drive the nav-bar status dot (painted server-side in nav.js). Dot
+    // is in shared module scope (not actor state), so this subscription
+    // persists across navigation alongside the EventSource + agent worker.
+    agent.onStatus((status) => {
+      updateAgentDot(status);
+    });
   } catch (err) {
     console.error("[app] startAgent failed:", err);
   }
+}
+
+// Updates the nav-bar #edgebox-agent-status dot color + tooltip based on
+// the runtime agent's phase + modelStatus. Called on every status change
+// and also after each SPA nav (since the nav element is replaced on nav
+// and the new element needs its color reapplied).
+let _lastAgentStatus = null;
+function updateAgentDot(status) {
+  if (status) _lastAgentStatus = status;
+  const s = _lastAgentStatus;
+  if (!s) return;
+  const el = document.getElementById("edgebox-agent-status");
+  if (!el) return;
+  let color = "#9ca3af"; // off/idle default
+  let label = "off";
+  if (s.modelStatus === "ready") {
+    if (s.generating || s.phase === "thinking") {
+      color = "#8b5cf6"; label = "thinking";
+    } else if (s.phase === "acting") {
+      color = "#f59e0b"; label = "acting";
+    } else {
+      color = "#16a34a"; label = "ready";
+    }
+  } else if (s.modelStatus === "error") {
+    color = "#dc2626"; label = "error";
+  } else if (
+    s.modelStatus === "importing" || s.modelStatus === "tokenizer" ||
+    s.modelStatus === "model" || s.modelStatus === "warmup" ||
+    s.modelStatus === "loading"
+  ) {
+    color = "#f59e0b"; label = "loading";
+  }
+  el.style.color = color;
+  el.setAttribute("title", `Agent: ${label} — click for detail`);
+  el.setAttribute("data-agent-phase", s.phase || "idle");
+  el.setAttribute("data-model-status", s.modelStatus || "off");
 }
 
 // Read #edgebox-data and #edgebox-user and forward as agent.config.
