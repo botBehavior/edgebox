@@ -245,6 +245,16 @@ body{font-family:system-ui,sans-serif;color:#1a1a1a;background:#f0f0f5;overflow-
     html.push_str(r##"
 (function(){
 const CELL_H=80;
+// Gap between cells, matching the saved Box's grid.gap. The editor used to
+// tile cells with no gap, so the saved Box looked "looser" with its 1rem gap
+// between cells. Reading gap from the spec keeps editor ↔ saved Box in sync.
+function gapPx(){
+  const g = (state&&state.spec&&state.spec.grid&&state.spec.grid.gap)||'1rem';
+  const m = String(g).match(/^([\d.]+)(rem|px)?$/);
+  if (!m) return 16;
+  const n = parseFloat(m[1]);
+  return m[2] === 'px' ? n : n * 16; // rem default
+}
 const state={
   spec:JSON.parse(document.getElementById('dsl-state').textContent),
   profile:JSON.parse(document.getElementById('dsl-profile').textContent),
@@ -367,7 +377,13 @@ window.setTheme=function(key,val){
 // === Helpers ===
 function esc(s){const d=document.createElement('div');d.textContent=s;return d.innerHTML}
 function maxRow(){let m=4;state.spec.layout.forEach(n=>{if(n.visible!==false)m=Math.max(m,(n.row||1)+(n.rowSpan||1)-1)});return m+1}
-function cellW(){return document.getElementById('canvas').offsetWidth/COLS}
+function cellW(){
+  const w = document.getElementById('canvas').offsetWidth;
+  const gap = gapPx();
+  return (w - (COLS - 1) * gap) / COLS;
+}
+function colStride(){return cellW() + gapPx();}
+function rowStride(){return CELL_H + gapPx();}
 function isOccupied(col,row,cs,rs,skip){
   for(let i=0;i<state.spec.layout.length;i++){
     if(i===skip||state.spec.layout[i].visible===false)continue;
@@ -438,13 +454,16 @@ function viewContent(n){
 function renderCanvas(){
   const canvas=document.getElementById('canvas');
   const rows=maxRow();
-  canvas.style.height=(rows*CELL_H)+'px';
+  const gap=gapPx();
+  canvas.style.height=(rows*CELL_H + (rows-1)*gap)+'px';
   const cw=cellW();
+  const colS=colStride();
+  const rowS=rowStride();
   let h='';
 
-  // Grid lines
-  for(let c=1;c<=COLS;c++)h+='<div class="grid-line" style="left:'+(c*cw)+'px"></div>';
-  for(let r=1;r<=rows;r++)h+='<div class="grid-row-line" style="top:'+(r*CELL_H)+'px"></div>';
+  // Grid lines — draw at column/row boundaries (including the gap line).
+  for(let c=1;c<COLS;c++)h+='<div class="grid-line" style="left:'+(c*colS - gap/2)+'px"></div>';
+  for(let r=1;r<rows;r++)h+='<div class="grid-row-line" style="top:'+(r*rowS - gap/2)+'px"></div>';
 
   // View blocks
   state.spec.layout.forEach((n,i)=>{
@@ -452,7 +471,7 @@ function renderCanvas(){
     const col=n.col||1,row=n.row||1,cs=n.colSpan||COLS,rs=n.rowSpan||1;
     const sel=i===state.selected?' selected':'';
     const vs=n.style||{};
-    let inlineStyle='left:'+((col-1)*cw)+'px;top:'+((row-1)*CELL_H)+'px;width:'+(cs*cw)+'px;height:'+(rs*CELL_H)+'px';
+    let inlineStyle='left:'+((col-1)*colS)+'px;top:'+((row-1)*rowS)+'px;width:'+(cs*cw + (cs-1)*gap)+'px;height:'+(rs*CELL_H + (rs-1)*gap)+'px';
     if(vs.background)inlineStyle+=';background:'+vs.background;
     if(vs.color)inlineStyle+=';color:'+vs.color;
     if(vs.padding)inlineStyle+=';padding:'+vs.padding;
@@ -720,9 +739,9 @@ function selectActor(actorId){
   closeActorSearch();
   snapshot();
   const wrap=document.getElementById('canvas-wrap').getBoundingClientRect();
-  const cw=cellW();
-  let col=Math.max(1,Math.min(COLS,Math.floor((_actorSearchGridX-wrap.left)/cw)+1));
-  let row=Math.max(1,Math.floor((_actorSearchGridY-wrap.top)/CELL_H)+1);
+  const colS=colStride(),rowS=rowStride();
+  let col=Math.max(1,Math.min(COLS,Math.floor((_actorSearchGridX-wrap.left)/colS)+1));
+  let row=Math.max(1,Math.floor((_actorSearchGridY-wrap.top)/rowS)+1);
   const node={type:'actor',class:'actor',col:col,colSpan:Math.min(COLS-col+1,6),row:row,rowSpan:1,visible:true,actorId:actorId,actorConfig:{}};
   state.spec.layout.push(node);
   state.selected=state.spec.layout.length-1;
@@ -772,9 +791,9 @@ const VIEW_DEFAULTS={
 };
 function addViewAt(type,x,y){
   const wrap=document.getElementById('canvas-wrap').getBoundingClientRect();
-  const cw=cellW();
-  let col=Math.max(1,Math.min(COLS,Math.floor((x-wrap.left)/cw)+1));
-  let row=Math.max(1,Math.floor((y-wrap.top)/CELL_H)+1);
+  const colS=colStride(),rowS=rowStride();
+  let col=Math.max(1,Math.min(COLS,Math.floor((x-wrap.left)/colS)+1));
+  let row=Math.max(1,Math.floor((y-wrap.top)/rowS)+1);
   snapshot();
   const d=VIEW_DEFAULTS[type]||{colSpan:6,rowSpan:1};
   const colSpan=Math.min(COLS-col+1,d.colSpan);
@@ -833,11 +852,11 @@ window.uploadFile=async function(i,key,file){
 
 // === Drag & Resize ===
 document.addEventListener('mousemove',function(e){
-  const cw=cellW();
+  const colS=colStride(),rowS=rowStride();
   if(state.dragState){
     const d=state.dragState;const n=state.spec.layout[d.index];
-    let nc=d.origCol+Math.round((e.clientX-d.startX)/cw);
-    let nr=d.origRow+Math.round((e.clientY-d.startY)/CELL_H);
+    let nc=d.origCol+Math.round((e.clientX-d.startX)/colS);
+    let nr=d.origRow+Math.round((e.clientY-d.startY)/rowS);
     nc=Math.max(1,Math.min(COLS-(n.colSpan||1)+1,nc));
     nr=Math.max(1,nr);
     if(!isOccupied(nc,nr,n.colSpan||1,n.rowSpan||1,d.index)){
@@ -846,8 +865,8 @@ document.addEventListener('mousemove',function(e){
   }
   if(state.resizeState){
     const d=state.resizeState;const n=state.spec.layout[d.index];
-    const dx=Math.round((e.clientX-d.startX)/cw);
-    const dy=Math.round((e.clientY-d.startY)/CELL_H);
+    const dx=Math.round((e.clientX-d.startX)/colS);
+    const dy=Math.round((e.clientY-d.startY)/rowS);
     let nc=d.origCol,nr=d.origRow,ncs=d.origCS,nrs=d.origRS;
     if(d.corner==='br'){ncs=d.origCS+dx;nrs=d.origRS+dy;}
     else if(d.corner==='bl'){nc=d.origCol+dx;ncs=d.origCS-dx;nrs=d.origRS+dy;}
