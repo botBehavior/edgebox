@@ -168,6 +168,46 @@ test("generateBoxSource: posts with maxHeight='auto' does not wrap in scroll", (
   assert.doesNotMatch(src, /lb-posts-scroll/);
 });
 
+// --- Defaults / breathing room ---
+
+test("generateBoxSource: always emits box-sizing:border-box reset", () => {
+  const src = generateBoxSource({
+    boxType: "personal",
+    grid: { columns: 12 },
+    layout: [{ type: "text", col: 1, colSpan: 12, row: 1, rowSpan: 1, content: "a" }],
+  });
+  assert.match(src, /box-sizing:border-box/);
+});
+
+test("generateBoxSource: always emits body margin reset + padding for breathing room", () => {
+  const src = generateBoxSource({
+    boxType: "personal",
+    grid: { columns: 12 },
+    layout: [{ type: "text", col: 1, colSpan: 12, row: 1, rowSpan: 1, content: "a" }],
+  });
+  assert.match(src, /body\{margin:0;padding:0\.75rem 1rem 2rem 1rem/);
+});
+
+test("generateBoxSource: base defaults apply even without a theme", () => {
+  const src = generateBoxSource({
+    boxType: "personal",
+    // no theme — should still get the base style block
+    grid: { columns: 12 },
+    layout: [{ type: "text", col: 1, colSpan: 12, row: 1, rowSpan: 1, content: "a" }],
+  });
+  assert.match(src, /box-sizing:border-box/);
+  assert.match(src, /padding:0\.75rem 1rem 2rem 1rem/);
+});
+
+test("generateBoxSource: narrow-viewport override tightens body padding", () => {
+  const src = generateBoxSource({
+    boxType: "personal",
+    grid: { columns: 12 },
+    layout: [{ type: "text", col: 1, colSpan: 12, row: 1, rowSpan: 1, content: "a" }],
+  });
+  assert.match(src, /@media\(max-width:640px\)\{body\{padding:0\.5rem 0\.5rem 1\.5rem 0\.5rem/);
+});
+
 // --- Validation ---
 
 test("generateBoxSource: validateLayout accepts spec with rowHeight", () => {

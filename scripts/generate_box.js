@@ -438,6 +438,21 @@ ${inner}
     html.push_str("</div>");`;
   }
 
+  // Base style block — always emitted, sets sensible defaults for the Box.
+  // Theme block (below) is additive and wins where it overlaps.
+  //
+  // - box-sizing:border-box universally: cells with user-set padding/border
+  //   don't overflow their calc'd allocation and overlap neighbors.
+  // - body padding: 0.75rem inline, 2rem at the bottom → breathing room at
+  //   the edges and an always-visible "end of box" gap below the last row.
+  // - body margin:0: overrides the browser's default 8px.
+  const baseStyleBlock = `
+    html.push_str("<style>");
+    html.push_str("*,*::before,*::after{box-sizing:border-box}");
+    html.push_str("body{margin:0;padding:0.75rem 1rem 2rem 1rem;font-family:system-ui,sans-serif}");
+    html.push_str("@media(max-width:640px){body{padding:0.5rem 0.5rem 1.5rem 0.5rem}}");
+    html.push_str("</style>");`;
+
   // Theme CSS block
   let themeBlock = "";
   if (theme) {
@@ -494,6 +509,7 @@ fn render_page(input: Input) -> String {
     html.push_str("<meta name=\\"viewport\\" content=\\"width=device-width, initial-scale=1\\">");
     html.push_str(&format!("<title>@{}</title>", escape_html(&input.profile.username)));
     html.push_str("</head><body>");
+${baseStyleBlock}
 ${themeBlock}
 ${gridOpen}
 ${fragments.join("\n")}
