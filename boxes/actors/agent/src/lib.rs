@@ -111,6 +111,42 @@ struct Post {
     content: String,
 }
 
+// Owner profile data passed through config.pageData.profile. Mirrors the
+// Box's input.profile shape; fields are optional so missing data (self-
+// hosted PDS, new accounts) degrades gracefully.
+#[derive(Serialize, Deserialize, Clone, Default)]
+struct OwnerProfile {
+    #[serde(default)]
+    display_name: String,
+    #[serde(default)]
+    bio: String,
+    #[serde(default)]
+    followers_count: u32,
+    #[serde(default)]
+    follows_count: u32,
+    #[serde(default)]
+    posts_count: u32,
+    #[serde(default)]
+    joined_at: Option<String>,
+    #[serde(default)]
+    pinned_post_text: String,
+}
+
+// A compact post snippet for the owner's own posts, replies, and likes.
+// We strip facets/embeds and keep just the text since the agent only needs
+// content for reasoning, not rendering.
+#[derive(Serialize, Deserialize, Clone, Default)]
+struct OwnerPost {
+    #[serde(default)]
+    title: String,
+    #[serde(default)]
+    content: String,
+    #[serde(default)]
+    author_handle: String, // only populated for likes (the post's original author)
+    #[serde(default)]
+    created_at: String,
+}
+
 #[derive(Serialize, Deserialize, Clone)]
 struct State {
     // Identity + ownership
@@ -152,6 +188,13 @@ struct State {
     // Feed awareness (was feed-context)
     feed_posts: Vec<Post>,
     feed_loaded: bool,
+
+    // Page owner's profile + own posts/replies/likes (Tier 1 data access).
+    // Injected once at init via config.pageData — static per mount.
+    owner_profile: OwnerProfile,
+    owner_posts: Vec<OwnerPost>,
+    owner_replies: Vec<OwnerPost>,
+    owner_likes: Vec<OwnerPost>,
 
     // Heartbeat cooldown (was agent-core)
     current_tick: u64,
@@ -211,6 +254,7 @@ fn actor_init(config: serde_json::Value) -> State {
     let username = config.get("username").and_then(|v| v.as_str()).unwrap_or("").to_string();
     let page_owner = config.get("pageOwner").and_then(|v| v.as_str()).unwrap_or("").to_string();
     let actor_directory = build_directory_from_config(&config);
+    let (owner_profile, owner_posts, owner_replies, owner_likes) = parse_page_data(&config);
 
     State {
         is_owner,
@@ -241,6 +285,10 @@ fn actor_init(config: serde_json::Value) -> State {
         show_config: false,
         feed_posts: Vec::new(),
         feed_loaded: false,
+        owner_profile,
+        owner_posts,
+        owner_replies,
+        owner_likes,
         current_tick: 0,
         last_heartbeat_tick: 0,
         has_sent_heartbeat: false,
@@ -631,13 +679,14 @@ fn render_ready(html: &mut String, state: &State) {
     ));
 
     // Capability summary — always visible so the owner knows what the agent
-    // has access to before they ask. Single compact line.
+    // has access to before they ask. Two compact lines.
     let tool_count: usize = state.actor_directory.iter().map(|a| a.skills.len()).sum();
     let feed_n = if state.feed_loaded { state.feed_posts.len() } else { 0 };
+    let owns_n = state.owner_posts.len() + state.owner_replies.len() + state.owner_likes.len();
     html.push_str(&format!(
         "<div style=\"font-size:0.7rem;color:#6b7280;padding:0.15rem 0\">\
-         Access: <strong>{}</strong> feed posts &middot; <strong>{}</strong> events &middot; <strong>{}</strong> tool{}</div>",
-        feed_n, state.entries.len(), tool_count, if tool_count == 1 { "" } else { "s" }
+         Access: <strong>{}</strong> feed &middot; <strong>{}</strong> own &middot; <strong>{}</strong> events &middot; <strong>{}</strong> tool{}</div>",
+        feed_n, owns_n, state.entries.len(), tool_count, if tool_count == 1 { "" } else { "s" }
     ));
 
     if let Some(task) = &state.task {
@@ -723,6 +772,13 @@ fn compose_prompt(state: &State) -> String {
     let tool_count: usize = state.actor_directory.iter().map(|a| a.skills.len()).sum();
     prompt.push_str("## What You Have Access To\n");
     prompt.push_str(&format!(
+        "- The page owner's profile (bio, follower/following counts, join date, pinned post)\n"
+    ));
+    prompt.push_str(&format!(
+        "- The page owner's recent posts ({}), replies ({}), and likes ({})\n",
+        state.owner_posts.len(), state.owner_replies.len(), state.owner_likes.len()
+    ));
+    prompt.push_str(&format!(
         "- Social feed: {} recent posts from the user's atproto follows\n",
         if state.feed_loaded { state.feed_posts.len() } else { 0 }
     ));
@@ -774,6 +830,56 @@ fn compose_prompt(state: &State) -> String {
         prompt.push('\n');
     } else {
         prompt.push_str("## Tools Available\nNone — no tool actors installed on this page.\n\n");
+    }
+
+    // About the page owner — always included when we have profile data, so
+    // the agent can answer "who am I?" / "what's my bio?" / "how many
+    // followers do I have?" without any tool call.
+    let p = &state.owner_profile;
+    if !p.display_name.is_empty() || !p.bio.is_empty() || p.followers_count > 0 || p.posts_count > 0 {
+        prompt.push_str(&format!("## About @{}\n", state.page_owner));
+        if !p.display_name.is_empty() {
+            prompt.push_str(&format!("- Display name: {}\n", p.display_name));
+        }
+        if !p.bio.is_empty() {
+            prompt.push_str(&format!("- Bio: {}\n", truncate(&p.bio, 200)));
+        }
+        prompt.push_str(&format!(
+            "- {} followers, {} following, {} posts\n",
+            p.followers_count, p.follows_count, p.posts_count
+        ));
+        if let Some(joined) = &p.joined_at {
+            if joined.len() >= 7 {
+                prompt.push_str(&format!("- Joined: {}\n", &joined[..7]));
+            }
+        }
+        if !p.pinned_post_text.is_empty() {
+            prompt.push_str(&format!("- Pinned post: {}\n", truncate(&p.pinned_post_text, 120)));
+        }
+        prompt.push('\n');
+    }
+
+    if !state.owner_posts.is_empty() {
+        prompt.push_str(&format!("## @{}'s Recent Posts\n", state.page_owner));
+        for post in state.owner_posts.iter().take(6) {
+            let snippet = if !post.title.is_empty() { &post.title } else { &post.content };
+            prompt.push_str(&format!("- {}\n", truncate(snippet, 100)));
+        }
+        prompt.push('\n');
+    }
+
+    if !state.owner_likes.is_empty() {
+        prompt.push_str(&format!("## Posts @{} Recently Liked\n", state.page_owner));
+        for post in state.owner_likes.iter().take(6) {
+            let snippet = if !post.title.is_empty() { &post.title } else { &post.content };
+            let author = if post.author_handle.is_empty() {
+                String::new()
+            } else {
+                format!("@{}: ", post.author_handle)
+            };
+            prompt.push_str(&format!("- {}{}\n", author, truncate(snippet, 80)));
+        }
+        prompt.push('\n');
     }
 
     if let Some(task) = &state.task {
@@ -1053,6 +1159,70 @@ fn humanize_action(action: &str, _result: &str) -> String {
     if action.starts_with("NOTE ") { return format!("Noted: {}", &action[5..]); }
     if action == "WAIT" || action == "ERROR" { return String::new(); }
     action.to_string()
+}
+
+// Pull the page owner's profile + own posts/replies/likes out of
+// config.pageData. Injected by browser_runner from the Box's input JSON.
+// All fields are optional so agents mounted on pages without full atproto
+// data (self-hosted PDS, new accounts) degrade gracefully — the agent will
+// just skip empty sections in the prompt.
+fn parse_page_data(config: &serde_json::Value)
+    -> (OwnerProfile, Vec<OwnerPost>, Vec<OwnerPost>, Vec<OwnerPost>)
+{
+    let pd = match config.get("pageData") {
+        Some(v) => v,
+        None => return (OwnerProfile::default(), vec![], vec![], vec![]),
+    };
+    let profile = parse_owner_profile(pd.get("profile"));
+    let posts = parse_posts(pd.get("posts"), false);
+    let replies = parse_posts(pd.get("replies"), false);
+    let likes = parse_posts(pd.get("likes"), true);
+    (profile, posts, replies, likes)
+}
+
+fn parse_owner_profile(v: Option<&serde_json::Value>) -> OwnerProfile {
+    let v = match v { Some(x) => x, None => return OwnerProfile::default() };
+    let pinned_post_text = v.get("pinnedPost")
+        .and_then(|p| {
+            // Prefer title; fall back to content snippet.
+            let t = p.get("title").and_then(|x| x.as_str()).unwrap_or("");
+            let c = p.get("content").and_then(|x| x.as_str()).unwrap_or("");
+            if !t.is_empty() { Some(t.to_string()) }
+            else if !c.is_empty() { Some(c.chars().take(120).collect()) }
+            else { None }
+        }).unwrap_or_default();
+    OwnerProfile {
+        display_name: v.get("displayName").and_then(|x| x.as_str()).unwrap_or("").to_string(),
+        bio: v.get("bio").and_then(|x| x.as_str()).unwrap_or("").to_string(),
+        followers_count: v.get("followersCount").and_then(|x| x.as_u64()).unwrap_or(0) as u32,
+        follows_count: v.get("followsCount").and_then(|x| x.as_u64()).unwrap_or(0) as u32,
+        posts_count: v.get("postsCount").and_then(|x| x.as_u64()).unwrap_or(0) as u32,
+        joined_at: v.get("joinedAt").and_then(|x| x.as_str()).map(|s| s.to_string()),
+        pinned_post_text,
+    }
+}
+
+fn parse_posts(v: Option<&serde_json::Value>, is_likes: bool) -> Vec<OwnerPost> {
+    let arr = match v.and_then(|x| x.as_array()) { Some(a) => a, None => return vec![] };
+    arr.iter().take(10).filter_map(|p| {
+        let title = p.get("title").and_then(|x| x.as_str()).unwrap_or("").to_string();
+        let content_full = p.get("content").and_then(|x| x.as_str()).unwrap_or("");
+        let content: String = content_full.chars().take(160).collect();
+        let created_at = p.get("createdAt").and_then(|x| x.as_str()).unwrap_or("").to_string();
+        // For likes only: capture the original post's author so the agent
+        // can say "you liked @alice's post about X".
+        let author_handle = if is_likes {
+            p.get("author")
+                .and_then(|a| a.get("handle"))
+                .and_then(|x| x.as_str())
+                .unwrap_or("")
+                .to_string()
+        } else {
+            String::new()
+        };
+        if title.is_empty() && content.is_empty() { return None; }
+        Some(OwnerPost { title, content, author_handle, created_at })
+    }).collect()
 }
 
 fn build_directory_from_config(config: &serde_json::Value) -> Vec<ActorSummary> {

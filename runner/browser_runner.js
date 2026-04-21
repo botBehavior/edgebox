@@ -247,6 +247,24 @@ async function initActors(container) {
           if (actorId === "agent" || actorId === "agent-reason") {
             config.actors = userData.actors || [];
           }
+          // Give the agent awareness of the page owner's data — profile
+          // (bio, counts, pinned post), own posts, replies, and likes.
+          // Pulled from #edgebox-data (the Box's input) since that's
+          // already server-rendered and authoritative.
+          if (actorId === "agent") {
+            try {
+              const box = dataEl ? JSON.parse(dataEl.textContent) : null;
+              if (box) {
+                config.pageData = {
+                  profile: box.profile || {},
+                  posts: (box.posts || []).slice(0, 10),
+                  replies: (box.replies || []).slice(0, 10),
+                  likes: (box.likes || []).slice(0, 10),
+                  links: box.links || [],
+                };
+              }
+            } catch {}
+          }
           // ai-chat routes user input through the agent when present.
           // hasAgent covers both the new `agent` and the legacy `agent-reason`
           // so users mid-migration don't break. ai-chat's new protocol
