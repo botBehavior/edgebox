@@ -323,50 +323,104 @@ When WebGPU is unavailable, the worker echoes the prompt back word-by-word with 
 ### Inference-Aware Actors
 
 - **prompt** (`boxes/actors/prompt/`) — Minimal PoC: single text input, emits `inference.complete`, renders streamed output
-- **ai-chat** (`boxes/actors/ai-chat/`) — Chat surface: multi-turn conversation, token streaming, markdown rendering, save conversation as Matter. Pairs with `agent` via `agent.ask`/`agent.tell`; falls back to direct inference when no agent is installed.
-- **agent** (`boxes/actors/agent/`) — Unified brain: model lifecycle, ReAct reasoning, context capture, feed awareness, tool use.
+- **ai-chat** (`boxes/actors/ai-chat/`) — Pure UI surface over the runtime agent. Consent + load progress + chat UI. Emits `agent.ask` for user messages; consumes `agent.tell` / `agent.status`.
+- **agent** (`boxes/actors/agent/`) — Runtime-native agent brain. Runs inside the shared inference worker, singleton across the SPA session, state persisted to IndexedDB keyed by viewer handle. Not a page-mounted actor.
 
-## Agent Framework — Brain + Surface Split
+## Agent Framework — Runtime-Native Brain + Surfaces
 
-Two actors, one clean protocol between them. `agent` is the brain (owns model, reasoning, context, feed). `ai-chat` is the surface (UI, user input). They talk via two events; future surfaces (voice, silent automation) implement the same contract.
+The agent is a **runtime service**, not a per-page actor. It lives in the shared inference worker (`runner/inference_worker.js`), bootstrapped once by the SPA shell (`runner/app.js`), persisted across navigation and tab-close via IndexedDB. Surfaces (ai-chat, future voice, silent automation) are UI shells that talk to it via a thin main-thread bridge.
 
 ### Architecture
 
 ```
-ai-chat (surface)                           agent (brain)
-  ├── User input / output UI          ←→     ├── Model lifecycle (consent, load, status)
-  ├── Emits: agent.ask                        ├── ReAct reasoning (5 cycles/task)
-  └── Consumes: agent.tell                    ├── Context capture (platform events + user)
-                                              ├── Feed awareness (from platform.feed)
-                                              ├── Tool use via actor.invoke + toolCallId
-                                              ├── Emits: agent.tell (reply to surface)
-                                              ├── Emits: inference.load/complete/interrupt
-                                              ├── Emits: actor.invoke (to tools)
-                                              └── Consumes: platform.*, inference.*,
-                                                           agent.tool.result, agent.ask
-
-                          tool actors (tictactoe, compose, etc.)
-                                    ↑
-                       agent → actor.invoke { toolCallId }
-                       browser_runner extracts rendered summary
-                                    ↓
-                       agent ← agent.tool.result { toolCallId }
+┌───────────────── MAIN THREAD ─────────────────┐
+│ runner/app.js (SPA shell — boots once)        │
+│  ├─ startPresence()                            │
+│  ├─ startAgent() — calls agent_client.init     │
+│  └─ On every nav: forwards #edgebox-data to    │
+│     agent via sendConfig; dispatches           │
+│     platform.visitor to agent + actors         │
+│                                                │
+│ runner/agent_client.js (singleton bridge)     │
+│  ├─ init(handle), sendEvent, sendConfig, ask,  │
+│     consent, reset, requestSnapshot            │
+│  ├─ onTell, onStatus, onToolRequest            │
+│  └─ Routes all agent.* worker messages         │
+│                                                │
+│ runner/browser_runner.js                       │
+│  ├─ agent.tell → platform event dispatch       │
+│  ├─ agent.status → platform event dispatch     │
+│  ├─ agent.tool_request → invoke current-page   │
+│     actor, send agent.tool_result back         │
+│  └─ agent.ask / agent.consent commands from    │
+│     actors → agent_client methods              │
+│                                                │
+│ ai-chat (surface, per-page)                    │
+│  ├─ Emits agent.ask on Send                    │
+│  ├─ Emits agent.consent on Enable-AI           │
+│  ├─ Consumes agent.tell → render reply         │
+│  └─ Consumes agent.status → badge + input gate │
+│                                                │
+│ Nav bar: <a id="edgebox-agent-status">         │
+│  └─ app.js paints color from onStatus          │
+│                                                │
+│ /agent page (runner/agent_page.js)             │
+│  └─ Full reasoning log + memory + controls     │
+└────────────────────────────────────────────────┘
+                      │ postMessage
+                      ▼
+┌──────────────── WORKER (singleton) ────────────────┐
+│ runner/inference_worker.js                         │
+│                                                    │
+│ Existing: model load + generate (Gemma 4 E2B)      │
+│                                                    │
+│ New: Agent runtime                                 │
+│  ├─ Loads /runner/agent.wasm on agent.init         │
+│  ├─ IndexedDB wrapper keyed by handle             │
+│  ├─ On state change: debounced 500ms persist       │
+│  ├─ On nav: re-instantiates agent with             │
+│     config.restoredState (preserves scratch +      │
+│     history; refreshes owner context + actors)    │
+│  ├─ Agent-driven inference requests route          │
+│     tokens/results INTERNALLY — no main-thread     │
+│     hop per token                                  │
+│  └─ Emits to main: agent.tell, agent.status,       │
+│     agent.tool_request, agent.state_snapshot       │
+└────────────────────────────────────────────────────┘
 ```
 
-No broadcast bus between agent sub-components — everything is in-process state transitions. No echo loops because each cross-actor event has exactly one emitter and one consumer.
+### Three-tier UI
 
-### Cross-actor event contract
+1. **ai-chat** (primary): consent, load progress, chat, status badge.
+2. **Nav-bar dot** (ambient): `●` in the nav bar colored by agent state (green ready, purple thinking, amber loading/acting, red error, gray off). Always visible for logged-in users. Click → `/agent`.
+3. **/agent page** (deep): model status, current task + thought, recent actions, captured context events, scratch memory, tool directory, feed snapshot, owner profile, memory-reset controls.
 
-| Direction | Event | Fields |
-|---|---|---|
-| surface → agent | `agent.ask` | `instruction: string` |
-| agent → surface | `agent.tell` | `text: string`, `role: "assistant" \| "status"` |
+### Message protocol (main ↔ worker)
 
-Any UI that implements this pair (voice, silent automation, etc.) can replace ai-chat without touching the agent.
+**Main → Worker**
+- `agent.init { handle }` — bootstrap; worker restores from IndexedDB if present.
+- `agent.config { pageData, actors, url, owner }` — per-nav page context.
+- `agent.event { event }` — platform event from the main thread.
+- `agent.ask { instruction }` — user instruction from any surface.
+- `agent.consent` — user opted-in to model download.
+- `agent.tool_result { toolCallId, actorId, result, ok }` — resolved tool call.
+- `agent.reset { scope: "memory" | "all" }` — wipe memory.
+- `agent.snapshot { correlationId }` — request full state for /agent page.
 
-### Legacy stack (deprecated)
+**Worker → Main**
+- `agent.tell { text, role }` — reply to surfaces.
+- `agent.status { phase, modelStatus, generating }` — UI status ping.
+- `agent.tool_request { toolCallId, targetActor, event }` — invoke a tool on the current page.
+- `agent.state_snapshot { correlationId, state }` — full state dump.
+- (existing) `load.progress`, `load.ready`, `load.error` — also relayed to the agent channel so surfaces can render consent UI.
 
-`agent-core` + `agent-reason` + `agent-context` + `feed-context` remain installable for backward compatibility but are marked deprecated in the dist manifest. They will be removed in a future cycle. Known issue: `agent-reason` has an echo loop on self-emitted `agent.directive.send` — fixed in the new `agent`.
+### State persistence
+
+IndexedDB: `linkbox-agent` database, `state` object store, keyed by viewer handle. Worker reads `[len_u32_LE][json_bytes]` directly from the wasm actor's state-handle pointer (actor_sdk ABI) and round-trips through `config.restoredState` on re-instantiation. Scratch memory, action history, context entries, owner profile cache — all preserved across navigation, tab-close, and re-login.
+
+### Legacy stack (removed)
+
+Old page-mounted actors are off the dist manifest: `agent-core`, `agent-reason`, `agent-context`, `feed-context`, and the former `agent` actor. `data-actor="agent"` in saved layouts renders as no-op (worker handles it). The legacy trio (agent-core/reason/context) and feed-context remain in `boxes/actors/` for reference but are not installable.
 
 ### Skill Schema
 
