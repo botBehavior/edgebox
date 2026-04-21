@@ -14,7 +14,7 @@ mod escape;
 mod rich;
 
 use escape::{escape_html, sanitize_url};
-use rich::{render_post_content, render_embed, render_interaction_bar, render_repost_banner};
+use rich::{render_post_content, render_embed, render_interaction_bar, render_repost_banner, format_count};
 use sdk::Input;
 
 fn render_page(input: Input) -> String {
@@ -271,24 +271,3 @@ fn render_page(input: Input) -> String {
     html
 }
 
-// Compact thousands/millions formatting for social counts. Integer math only
-// — wasm-opt -Os rejects f64-to-int conversions (i32.trunc_sat_f64_u) without
-// the non-trapping-float-to-int feature flag.
-// 1234 -> "1.2K", 1_500_000 -> "1.5M".
-fn format_count(n: u32) -> String {
-    if n < 1000 {
-        return n.to_string();
-    }
-    if n < 1_000_000 {
-        let tenths = n / 100; // 1234 -> 12, 1999 -> 19
-        if tenths >= 1000 {
-            return format!("{}K", n / 1000);
-        }
-        return format!("{}.{}K", tenths / 10, tenths % 10);
-    }
-    let tenths = n / 100_000;
-    if tenths >= 1000 {
-        return format!("{}M", n / 1_000_000);
-    }
-    format!("{}.{}M", tenths / 10, tenths % 10)
-}

@@ -218,3 +218,70 @@ test("generateBoxSource: validateLayout accepts spec with rowHeight", () => {
   });
   assert.equal(v.valid, true, v.error);
 });
+
+// --- Identity view ---
+
+test("generateBoxSource: identity fragment emits .lb-identity section", () => {
+  const src = generateBoxSource({
+    boxType: "personal",
+    grid: { columns: 12 },
+    layout: [{ type: "identity", col: 1, colSpan: 12, row: 1, rowSpan: 5 }],
+  });
+  assert.match(src, /<section class=\\"lb-identity\\">/);
+  assert.match(src, /<div class=\\"lb-identity-banner\\">/);
+  assert.match(src, /<div class=\\"lb-identity-body\\">/);
+});
+
+test("generateBoxSource: identity renders counts through format_count", () => {
+  const src = generateBoxSource({
+    boxType: "personal",
+    grid: { columns: 12 },
+    layout: [{ type: "identity", col: 1, colSpan: 12, row: 1, rowSpan: 5 }],
+  });
+  assert.match(src, /format_count\(input\.profile\.followers_count\)/);
+  assert.match(src, /format_count\(input\.profile\.follows_count\)/);
+  assert.match(src, /format_count\(input\.profile\.posts_count\)/);
+});
+
+test("generateBoxSource: identity renders join month from ISO date", () => {
+  const src = generateBoxSource({
+    boxType: "personal",
+    grid: { columns: 12 },
+    layout: [{ type: "identity", col: 1, colSpan: 12, row: 1, rowSpan: 5 }],
+  });
+  // Month lookup table + "Joined {} {}" template present.
+  assert.match(src, /"01" => "Jan"/);
+  assert.match(src, /"12" => "Dec"/);
+  assert.match(src, /Joined \{\} \{\}/);
+});
+
+test("generateBoxSource: identity guards banner/avatar/pinned behind Option checks", () => {
+  const src = generateBoxSource({
+    boxType: "personal",
+    grid: { columns: 12 },
+    layout: [{ type: "identity", col: 1, colSpan: 12, row: 1, rowSpan: 5 }],
+  });
+  // Banner, avatar, pinned_post each only render when their field is present.
+  assert.match(src, /if let Some\(ref banner\) = input\.profile\.banner_url/);
+  assert.match(src, /if let Some\(ref avatar\) = input\.profile\.avatar_url/);
+  assert.match(src, /if let Some\(ref pinned\) = input\.profile\.pinned_post/);
+});
+
+test("generateBoxSource: identity imports format_count from rich", () => {
+  const src = generateBoxSource({
+    boxType: "personal",
+    grid: { columns: 12 },
+    layout: [{ type: "identity", col: 1, colSpan: 12, row: 1, rowSpan: 5 }],
+  });
+  assert.match(src, /format_count/);
+  assert.match(src, /use rich::\{[^}]*format_count[^}]*\}/);
+});
+
+test("generateBoxSource: validateLayout accepts identity type", () => {
+  const v = validateLayout({
+    boxType: "personal",
+    grid: { columns: 12 },
+    layout: [{ type: "identity", col: 1, colSpan: 12, row: 1, rowSpan: 5 }],
+  });
+  assert.equal(v.valid, true, v.error);
+});

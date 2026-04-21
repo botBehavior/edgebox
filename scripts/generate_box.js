@@ -13,7 +13,7 @@ import { fileURLToPath } from "node:url";
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const ROOT_DIR = join(__dirname, "..");
 
-const VALID_TYPES = new Set(["text", "image", "posts", "link", "music", "actor", "banner"]);
+const VALID_TYPES = new Set(["text", "image", "posts", "link", "music", "actor", "banner", "identity"]);
 
 /**
  * Escape a string for embedding inside a Rust string literal.
@@ -152,6 +152,106 @@ const FRAGMENTS = {
         }
         html.push_str("</section>");
     }`;
+  },
+
+  identity: (_node) => {
+    // Composite profile block: banner + avatar + displayName + handle +
+    // bio + follower/following/posts counts + join date + pinned post.
+    // All data sourced from input.profile — no per-node knobs.
+    // Every sub-section collapses gracefully when its field is absent.
+    return `
+    // Identity
+    html.push_str("<section class=\\"lb-identity\\">");
+
+    // Banner (optional)
+    html.push_str("<div class=\\"lb-identity-banner\\">");
+    if let Some(ref banner) = input.profile.banner_url {
+        if !banner.is_empty() {
+            html.push_str(&format!("<img src=\\"{}\\" alt=\\"\\" loading=\\"lazy\\">", sanitize_url(banner)));
+        }
+    }
+    html.push_str("</div>");
+
+    html.push_str("<div class=\\"lb-identity-body\\">");
+
+    // Avatar (optional)
+    if let Some(ref avatar) = input.profile.avatar_url {
+        if !avatar.is_empty() {
+            html.push_str(&format!("<img class=\\"lb-identity-avatar\\" src=\\"{}\\" alt=\\"\\">", sanitize_url(avatar)));
+        }
+    }
+
+    // Display name
+    if !input.profile.display_name.is_empty() {
+        html.push_str(&format!("<h1 class=\\"lb-identity-name\\">{}</h1>", escape_html(&input.profile.display_name)));
+    }
+
+    // Handle (atproto handle == username in this build)
+    if !input.profile.username.is_empty() {
+        html.push_str(&format!("<span class=\\"lb-identity-handle\\">@{}</span>", escape_html(&input.profile.username)));
+    }
+
+    // Bio
+    if !input.profile.bio.is_empty() {
+        html.push_str(&format!("<p class=\\"lb-identity-bio\\">{}</p>", escape_html(&input.profile.bio)));
+    }
+
+    // Stats row
+    html.push_str("<div class=\\"lb-identity-stats\\">");
+    html.push_str(&format!("<span><strong>{}</strong> followers</span>", format_count(input.profile.followers_count)));
+    html.push_str(&format!("<span><strong>{}</strong> following</span>", format_count(input.profile.follows_count)));
+    html.push_str(&format!("<span><strong>{}</strong> posts</span>", format_count(input.profile.posts_count)));
+    if let Some(ref joined) = input.profile.joined_at {
+        if joined.len() >= 7 {
+            let year = &joined[0..4];
+            let month_num = &joined[5..7];
+            let month_name = match month_num {
+                "01" => "Jan", "02" => "Feb", "03" => "Mar", "04" => "Apr",
+                "05" => "May", "06" => "Jun", "07" => "Jul", "08" => "Aug",
+                "09" => "Sep", "10" => "Oct", "11" => "Nov", "12" => "Dec",
+                _ => ""
+            };
+            if !month_name.is_empty() {
+                html.push_str(&format!("<time class=\\"lb-identity-joined\\">Joined {} {}</time>", month_name, year));
+            }
+        }
+    }
+    html.push_str("</div>");
+
+    // Pinned post (optional)
+    if let Some(ref pinned) = input.profile.pinned_post {
+        html.push_str("<article class=\\"lb-post lb-identity-pinned\\">");
+        if let Some(author) = &pinned.author {
+            html.push_str("<header class=\\"lb-post-author\\">");
+            if let Some(avatar) = author.avatar_url.as_deref() {
+                if !avatar.is_empty() {
+                    html.push_str(&format!("<img class=\\"lb-avatar\\" src=\\"{}\\" alt=\\"\\">", sanitize_url(avatar)));
+                }
+            }
+            let display = author.display_name.as_deref().unwrap_or_else(|| author.handle.as_deref().unwrap_or(""));
+            if !display.is_empty() {
+                html.push_str(&format!("<span class=\\"lb-name\\">{}</span>", escape_html(display)));
+            }
+            if let Some(handle) = author.handle.as_deref() {
+                if !handle.is_empty() {
+                    html.push_str(&format!(" <span class=\\"lb-handle\\">@{}</span>", escape_html(handle)));
+                }
+            }
+            html.push_str("</header>");
+        }
+        if !pinned.content.is_empty() {
+            html.push_str("<p class=\\"lb-post-content\\">");
+            html.push_str(&render_post_content(&pinned.content, &pinned.facets));
+            html.push_str("</p>");
+        }
+        for embed in &pinned.embeds {
+            html.push_str(&render_embed(embed));
+        }
+        html.push_str(&render_interaction_bar(pinned));
+        html.push_str("</article>");
+    }
+
+    html.push_str("</div></section>");`;
   },
 
   link: (node) => {
@@ -501,7 +601,8 @@ mod escape;
 mod rich;
 
 use escape::{escape_html, sanitize_url};
-use rich::{render_post_content, render_embed, render_interaction_bar, render_repost_banner};
+#[allow(unused_imports)]
+use rich::{render_post_content, render_embed, render_interaction_bar, render_repost_banner, format_count};
 use sdk::Input;
 
 fn render_page(input: Input) -> String {

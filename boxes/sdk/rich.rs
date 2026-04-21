@@ -260,6 +260,28 @@ pub fn render_repost_banner(post: &super::sdk::Post) -> String {
     )
 }
 
+// Compact thousands/millions formatting for social counts. Integer math only
+// — wasm-opt -Os rejects f64-to-int conversions (i32.trunc_sat_f64_u) without
+// the non-trapping-float-to-int feature flag.
+// 1234 -> "1.2K", 1_500_000 -> "1.5M".
+pub fn format_count(n: u32) -> String {
+    if n < 1000 {
+        return n.to_string();
+    }
+    if n < 1_000_000 {
+        let tenths = n / 100;
+        if tenths >= 1000 {
+            return format!("{}K", n / 1000);
+        }
+        return format!("{}.{}K", tenths / 10, tenths % 10);
+    }
+    let tenths = n / 100_000;
+    if tenths >= 1000 {
+        return format!("{}M", n / 1_000_000);
+    }
+    format!("{}.{}M", tenths / 10, tenths % 10)
+}
+
 pub fn render_repost_banner_raw(display_name: &str, handle: &str) -> String {
     let display = if !display_name.is_empty() { display_name } else { handle };
     if display.is_empty() {
