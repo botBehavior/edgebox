@@ -51,10 +51,14 @@ const FRAGMENTS = {
   image: (node) => {
     const src = escapeRustString(node.src || "");
     const isExternal = (node.src || "").startsWith("http://") || (node.src || "").startsWith("https://");
+    // Fit-to-cell: image fills its allocation via object-fit:cover. When the
+    // cell is bigger than the image's natural ratio the image crops rather
+    // than leaves empty space; users resize the cell for the crop they want.
+    const imgStyle = "width:100%;height:100%;object-fit:cover;display:block";
     if (isExternal) {
       return `
     // Image (external)
-    html.push_str(&format!("<img src=\\"{}\\" style=\\"max-width:100%;height:auto;display:block\\">", sanitize_url("${src}")));`;
+    html.push_str(&format!("<img src=\\"{}\\" style=\\"${imgStyle}\\">", sanitize_url("${src}")));`;
     }
     // For bundled paths, sanitize_url will pass through relative paths like "assets/x.jpg"
     // but block "javascript:" etc. The /box-assets/ prefix makes it a safe absolute path.
@@ -67,22 +71,21 @@ const FRAGMENTS = {
             html.push_str(&escape_html(&input.profile.username));
             html.push_str("/");
             html.push_str(&escape_html(&img_src));
-            html.push_str("\\" style=\\"max-width:100%;height:auto;display:block\\">");
+            html.push_str("\\" style=\\"${imgStyle}\\">");
         }
     }`;
   },
 
   banner: (node) => {
-    // Atproto profile banner — tall hero image from app.bsky.actor.profile.
-    // Pulls directly from input.profile.banner_url (the PDS getBlob URL).
-    // Height defaults to 180px; authors can override via node.height.
-    const height = escapeRustString(node.height || "180px");
+    // Atproto profile banner — hero image from app.bsky.actor.profile.
+    // Fills the cell the user sized for it; rowSpan + grid.rowHeight control
+    // the visible height. Fit-to-cell contract: no per-node height knob.
     return `
     // Banner
     if let Some(ref banner) = input.profile.banner_url {
         if !banner.is_empty() {
             html.push_str(&format!(
-                "<div class=\\"lb-banner\\" style=\\"height:${height};\\"><img src=\\"{}\\" alt=\\"\\" loading=\\"lazy\\" style=\\"width:100%;height:100%;object-fit:cover;display:block;border-radius:var(--lb-radius,8px);\\"></div>",
+                "<div class=\\"lb-banner\\" style=\\"width:100%;height:100%\\"><img src=\\"{}\\" alt=\\"\\" loading=\\"lazy\\" style=\\"width:100%;height:100%;object-fit:cover;display:block;border-radius:var(--lb-radius,8px)\\"></div>",
                 sanitize_url(banner),
             ));
         }

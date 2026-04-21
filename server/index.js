@@ -116,6 +116,16 @@ button:focus-visible,a:focus-visible,input:focus-visible,textarea:focus-visible{
 .lb-posts-scroll::-webkit-scrollbar{width:6px}
 .lb-posts-scroll::-webkit-scrollbar-thumb{background:var(--lb-border,#e5e7eb);border-radius:3px}
 
+/* Fit-to-cell contract: views and actors occupy their cell exactly.
+   Flex chain: cell → view-fragment or [data-actor] mount → inner root.
+   Each level stretches its first child to fill. min-height:0 lets the
+   child shrink below its intrinsic min-content so tall content scrolls
+   inside instead of pushing the cell. */
+.lb-layout > [data-lb-cell]{display:flex;flex-direction:column}
+.lb-layout > [data-lb-cell] > *{flex:1 1 auto;min-height:0;min-width:0}
+[data-actor]{display:flex;flex-direction:column}
+[data-actor] > *{flex:1 1 auto;min-height:0;min-width:0}
+
 /* Inline thread expansion */
 .lb-thread-panel{margin:0.5rem 0 0 0;padding:0.5rem 0.75rem;border-left:3px solid var(--lb-border,#e5e7eb);display:flex;flex-direction:column;gap:0.5rem}
 .lb-thread-panel .lb-post{box-shadow:none;background:var(--lb-bg-muted,#fafafa)}

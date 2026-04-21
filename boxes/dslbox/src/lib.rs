@@ -591,9 +591,6 @@ function showToolbar(){
     t2+='<div class="ft-row"><label>Limit</label><input class="ft-input" type="number" min="1" max="100" value="'+(n.limit||'')+'" placeholder="All" onchange="setProp('+si+',\'limit\',this.value?+this.value:undefined)" style="width:60px" title="Max number of posts to render; blank = all">';
     t2+='<label>Max height</label><input class="ft-input" value="'+(n.maxHeight||'').replace(/"/g,'&quot;')+'" placeholder="e.g. 400px" onchange="setProp('+si+',\'maxHeight\',this.value||undefined)" style="width:90px" title="If set, posts scroll inside this height"></div>';
   }
-  if(n.type==='banner'){
-    t2+='<div class="ft-row"><label>Height</label><input class="ft-input" value="'+(n.height||'180px').replace(/"/g,'&quot;')+'" placeholder="180px" onchange="setProp('+si+',\'height\',this.value||undefined)" style="width:90px" title="Banner image height (CSS length)"></div>';
-  }
 
   // Style controls (all types)
   t2+='<div class="ft-row"><label>Padding</label><select class="ft-select" onchange="setViewStyle('+si+',\'padding\',this.value||undefined)"><option value="">None</option><option value="0.5rem"'+(vs.padding==='0.5rem'?' selected':'')+'>S</option><option value="1rem"'+(vs.padding==='1rem'?' selected':'')+'>M</option><option value="1.5rem"'+(vs.padding==='1.5rem'?' selected':'')+'>Lg</option><option value="2rem"'+(vs.padding==='2rem'?' selected':'')+'>XL</option></select>';
@@ -787,7 +784,7 @@ const VIEW_DEFAULTS={
   link:    {colSpan:6,  rowSpan:1},
   music:   {colSpan:12, rowSpan:1},
   actor:   {colSpan:6,  rowSpan:1},
-  banner:  {colSpan:12, rowSpan:1},
+  banner:  {colSpan:12, rowSpan:2},
 };
 function addViewAt(type,x,y){
   const wrap=document.getElementById('canvas-wrap').getBoundingClientRect();
@@ -803,7 +800,6 @@ function addViewAt(type,x,y){
   if(type==='link'){node.url='';node.label='';node.imageUrl='';}
   if(type==='music'){node.class='micro-actor';node.title='';node.artist='';node.src='';node.artUrl='';}
   if(type==='actor'){node.class='actor';node.actorId='';node.actorConfig={};}
-  if(type==='banner'){node.height='180px';}
   state.spec.layout.push(node);
   state.selected=state.spec.layout.length-1;
   renderCanvas();showToolbar();
