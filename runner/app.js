@@ -105,7 +105,7 @@ async function navigateTo(url, { pushState = true } = {}) {
   // 7. Update nav bar (session state may have changed)
   const nav = extractNav(html);
   if (nav !== null) {
-    const navEl = document.getElementById("linkbox-nav");
+    const navEl = document.getElementById("edgebox-nav");
     if (navEl) navEl.outerHTML = nav;
   }
 
@@ -159,7 +159,7 @@ function extractTitle(html) {
  * Extract the full nav element from HTML string.
  */
 function extractNav(html) {
-  const match = html.match(/<nav id="linkbox-nav"[^>]*>[\s\S]*?<\/nav>/);
+  const match = html.match(/<nav id="edgebox-nav"[^>]*>[\s\S]*?<\/nav>/);
   return match ? match[0] : null;
 }
 
@@ -223,17 +223,25 @@ async function dispatchToActors(event) {
  */
 async function initCurrentPage() {
   // Dispatch platform.visitor event to actors on the new page
-  // (slight delay to allow actor scripts to initialize first)
-  setTimeout(() => {
-    const dataEl = document.getElementById("linkbox-data");
+  // (slight delay to allow actor scripts to initialize first).
+  // Also forward page context + visitor event to the runtime agent so it
+  // sees every page the viewer visits.
+  setTimeout(async () => {
+    const dataEl = document.getElementById("edgebox-data");
     if (dataEl) {
       try {
         const pageData = JSON.parse(dataEl.textContent);
-        dispatchToActors({
+        const visitorEvent = {
           type: "platform.visitor",
           viewer: pageData.viewer || {},
           profile: pageData.profile || {},
-        });
+        };
+        dispatchToActors(visitorEvent);
+        try {
+          const agent = await import("/runner/agent_client.js");
+          forwardPageContextToAgent(agent);
+          agent.sendEvent(visitorEvent);
+        } catch {}
       } catch {}
     }
   }, 500);
@@ -266,7 +274,7 @@ let _presenceES = null;
 let _liveCatalog = [];
 
 function startPresence() {
-  const userEl = document.getElementById("linkbox-user");
+  const userEl = document.getElementById("edgebox-user");
   if (!userEl) return; // not logged in
   let userData;
   try { userData = JSON.parse(userEl.textContent); } catch { return; }
@@ -282,9 +290,12 @@ function startPresence() {
     if (msg.type === "catalog.update") {
       _liveCatalog = msg.catalog || [];
       // Dispatch to DOM for marketplace page
-      window.dispatchEvent(new CustomEvent("linkbox-catalog-update", { detail: _liveCatalog }));
+      window.dispatchEvent(new CustomEvent("edgebox-catalog-update", { detail: _liveCatalog }));
+      const catalogEvent = { type: "platform.catalog", catalog: _liveCatalog };
       // Dispatch to actor event bus
-      dispatchToActors({ type: "platform.catalog", catalog: _liveCatalog });
+      dispatchToActors(catalogEvent);
+      // Forward to runtime agent so it sees the live network-wide catalog.
+      import("/runner/agent_client.js").then((agent) => agent.sendEvent(catalogEvent)).catch(() => {});
     }
 
     if (msg.type === "seed.request") {
@@ -579,6 +590,64 @@ setInterval(() => {
 async function initApp() {
   // Start presence SSE connection (persistent across navigation)
   startPresence();
+  // Start the runtime-native agent (persistent worker, session singleton)
+  startAgent();
+}
+
+/**
+ * Bootstrap the viewer's agent. Runs once per SPA session. The agent lives
+ * in the shared inference worker, keyed by handle, persisted to IndexedDB.
+ * Surfaces (ai-chat, nav dot, /agent page) subscribe via agent_client.
+ */
+async function startAgent() {
+  const userEl = document.getElementById("edgebox-user");
+  if (!userEl) return; // not logged in — agent runs only for authenticated viewers
+  let handle;
+  try {
+    const userData = JSON.parse(userEl.textContent);
+    handle = userData.username;
+  } catch { return; }
+  if (!handle) return;
+
+  try {
+    const agent = await import("/runner/agent_client.js");
+    agent.init({ handle });
+    // Push initial page context (current page profile + installed actors).
+    forwardPageContextToAgent(agent);
+  } catch (err) {
+    console.error("[app] startAgent failed:", err);
+  }
+}
+
+// Read #edgebox-data and #edgebox-user and forward as agent.config.
+// Called on initial load and after every SPA navigation.
+function forwardPageContextToAgent(agentModule) {
+  if (!agentModule) return;
+  const dataEl = document.getElementById("edgebox-data");
+  const userEl = document.getElementById("edgebox-user");
+  let pageData = null;
+  let actors = [];
+  let owner = null;
+  if (dataEl) {
+    try {
+      const box = JSON.parse(dataEl.textContent);
+      pageData = {
+        profile: box.profile || {},
+        posts: (box.posts || []).slice(0, 10),
+        replies: (box.replies || []).slice(0, 10),
+        likes: (box.likes || []).slice(0, 10),
+        links: box.links || [],
+      };
+      owner = box.profile?.username || null;
+    } catch {}
+  }
+  if (userEl) {
+    try {
+      const user = JSON.parse(userEl.textContent);
+      actors = user.actors || [];
+    } catch {}
+  }
+  agentModule.sendConfig({ pageData, actors, url: window.location.pathname, owner });
 }
 
 // Run on load

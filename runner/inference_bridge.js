@@ -9,6 +9,7 @@
 
 let _worker = null;
 let _eventCallback = null;
+let _agentEventCallback = null;
 let _webgpuAvailable = null;
 let _modelLoaded = false;
 let _loading = false;
@@ -16,7 +17,18 @@ let _loading = false;
 // Detect environment: Node.js has no Worker constructor
 const _isBrowser = typeof window !== "undefined" && typeof Worker !== "undefined";
 
-function ensureWorker() {
+// Worker message types that belong to the agent channel (routed to the
+// agent_client callback rather than the original inference callback).
+// Load lifecycle messages go to BOTH channels so both ai-chat's direct
+// fallback and the agent_client can track model state.
+const AGENT_MSG_TYPES = new Set([
+  "agent.tell",
+  "agent.status",
+  "agent.tool_request",
+  "agent.state_snapshot",
+]);
+
+export function ensureWorker() {
   if (_worker) return _worker;
   if (!_isBrowser) return null;
 
@@ -33,6 +45,18 @@ function ensureWorker() {
       _loading = false;
     } else if (msg.type === "load.error") {
       _loading = false;
+    }
+
+    // Agent-only messages route exclusively to the agent callback.
+    if (AGENT_MSG_TYPES.has(msg.type)) {
+      if (_agentEventCallback) _agentEventCallback(msg);
+      return;
+    }
+
+    // Load.* lifecycle messages go to both so surfaces can render
+    // consent + progress via either channel.
+    if (msg.type === "load.progress" || msg.type === "load.ready" || msg.type === "load.error") {
+      if (_agentEventCallback) _agentEventCallback(msg);
     }
 
     // Forward to registered callback
@@ -122,4 +146,25 @@ export function interruptInference() {
   if (_worker) {
     _worker.postMessage({ type: "interrupt" });
   }
+}
+
+// --- Agent channel --------------------------------------------------------
+
+/**
+ * Register a callback for agent.* messages from the worker.
+ * Called by agent_client.js.
+ */
+export function setAgentEventCallback(fn) {
+  _agentEventCallback = fn;
+}
+
+/**
+ * Post a message addressed to the agent runtime inside the worker.
+ * The worker's onmessage handler routes agent.* messages to the agent
+ * branch (separate from the generate/load branch).
+ */
+export function postAgentMessage(msg) {
+  const w = ensureWorker();
+  if (!w) return;
+  w.postMessage(msg);
 }

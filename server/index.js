@@ -41,6 +41,10 @@ const STATIC_FILES = {
   "/runner/actor_runtime.js": { path: join(ROOT_DIR, "runner", "actor_runtime.js"), type: "text/javascript" },
   "/runner/inference_worker.js": { path: join(ROOT_DIR, "runner", "inference_worker.js"), type: "text/javascript" },
   "/runner/inference_bridge.js": { path: join(ROOT_DIR, "runner", "inference_bridge.js"), type: "text/javascript" },
+  "/runner/agent_client.js": { path: join(ROOT_DIR, "runner", "agent_client.js"), type: "text/javascript" },
+  // Runtime agent wasm — served directly (not via marketplace) so the worker
+  // can fetch it regardless of marketplace registration.
+  "/runner/agent.wasm": { path: join(ROOT_DIR, "data", "boxes", "dist", "actors", "agent.wasm"), type: "application/wasm" },
 };
 
 const DEFAULT_LAYOUT = [

@@ -256,6 +256,30 @@ fn actor_init(config: serde_json::Value) -> State {
     let actor_directory = build_directory_from_config(&config);
     let (owner_profile, owner_posts, owner_replies, owner_likes) = parse_page_data(&config);
 
+    // Runtime-native path: when the worker re-instantiates the agent on
+    // navigation (or restores from IndexedDB on session start), it passes
+    // the previous serialized state via `config.restoredState`. We rehydrate
+    // it, then overlay the fresh per-page context (owner, directory, pageData).
+    // Transient in-flight fields are reset so we don't resume stale inference.
+    if let Some(restored) = config.get("restoredState") {
+        if let Ok(mut state) = serde_json::from_value::<State>(restored.clone()) {
+            state.is_owner = is_owner;
+            state.username = username;
+            state.page_owner = page_owner;
+            state.actor_directory = actor_directory;
+            state.owner_profile = owner_profile;
+            state.owner_posts = owner_posts;
+            state.owner_replies = owner_replies;
+            state.owner_likes = owner_likes;
+            state.pending_invoke = None;
+            state.pending_tell = None;
+            state.generating = false;
+            state.streaming_text.clear();
+            state.request_id.clear();
+            return state;
+        }
+    }
+
     State {
         is_owner,
         username,

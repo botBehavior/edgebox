@@ -187,6 +187,10 @@ function cleanupActors() {
 }
 
 async function initActors(container) {
+  // Install the runtime-agent tool-request handler once per session.
+  // Safe to call repeatedly — internally idempotent.
+  ensureAgentToolHandler();
+
   const mounts = container.querySelectorAll("[data-actor]");
   const deferredCommands = []; // Commands deferred until all actors loaded
 
@@ -437,7 +441,10 @@ function executeCommand(cmd, actorInstance, actorEl) {
                 const result = actorInstance.update(JSON.stringify({ type: "publish.success" }));
                 actorEl.innerHTML = result.html;
                 // Dispatch platform.matter event to all consuming actors
-                dispatchPlatformEvent({ type: "platform.matter", matter: cmd.matter });
+                const matterEvent = { type: "platform.matter", matter: cmd.matter };
+                dispatchPlatformEvent(matterEvent);
+                // Forward to the runtime agent so it sees matter across the app.
+                import("/runner/agent_client.js").then((agent) => agent.sendEvent(matterEvent)).catch(() => {});
               } else {
                 const result = actorInstance.update(JSON.stringify({ type: "publish.error", error: data.error || "Failed" }));
                 actorEl.innerHTML = result.html;
@@ -866,5 +873,41 @@ function dispatchPlatformEvent(event) {
   }
 }
 
+// --- Runtime agent tool-request handler ------------------------------------
+//
+// The worker-resident agent asks the main thread to invoke actors on the
+// current page via agent.tool_request. We resolve targetActor against
+// mounted actors, run update, extract a text summary, and send back
+// agent.tool_result via agent_client. Same extract/routing logic as
+// actor.invoke's toolCallId path above, but the requester lives in a worker.
+let _agentToolHandlerInstalled = false;
+async function ensureAgentToolHandler() {
+  if (_agentToolHandlerInstalled) return;
+  _agentToolHandlerInstalled = true;
+  try {
+    const agent = await import("/runner/agent_client.js");
+    agent.onToolRequest(async (req) => {
+      const { toolCallId, targetActor, event } = req || {};
+      if (!toolCallId) return;
+      const target = _actorInstances.find((e) => e.actorId === targetActor);
+      if (!target) {
+        agent.sendToolResult({ toolCallId, actorId: targetActor, result: "Actor not found on this page", ok: false });
+        return;
+      }
+      try {
+        const r = target.instance.update(JSON.stringify(event || {}));
+        target.element.innerHTML = r.html;
+        processCommands(r.commands, target.instance, target.element, target.autonomy);
+        const summary = extractTextSummary(r.html, 200);
+        agent.sendToolResult({ toolCallId, actorId: targetActor, result: summary, ok: true });
+      } catch (e) {
+        agent.sendToolResult({ toolCallId, actorId: targetActor, result: e.message || "Actor error", ok: false });
+      }
+    });
+  } catch (err) {
+    // agent_client unavailable (rare) — tool-request path just won't resolve
+    console.warn("[edgebox] agent tool-request handler setup failed:", err);
+  }
+}
 // Export cleanup functions for SPA lifecycle (app.js calls these on navigation)
 export { cleanupAudio, cleanupActors, cleanupPeer, dispatchPlatformEvent };
