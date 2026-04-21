@@ -85,9 +85,9 @@ button:focus-visible,a:focus-visible,input:focus-visible,textarea:focus-visible{
 @keyframes lb-blink{0%,100%{opacity:1}50%{opacity:0}}
 
 /* Rich post rendering — emitted by the posts View codegen, FeedBox, and box_v1. */
-.lb-posts{display:flex;flex-direction:column;gap:0.75rem;max-width:100%;min-width:0}
+.lb-posts{display:flex;flex-direction:column;gap:0.75rem;max-width:100%;min-width:0;overflow-y:auto}
 .lb-posts[data-scroll]{overflow-y:auto}
-.lb-post{background:var(--lb-bg,#fff);border:1px solid var(--lb-border,#e5e7eb);border-radius:var(--lb-radius,8px);padding:1rem;max-width:100%;min-width:0;overflow:hidden;word-wrap:break-word;overflow-wrap:anywhere;font-family:system-ui,sans-serif}
+.lb-post{background:var(--lb-bg,#fff);border:1px solid var(--lb-border,#e5e7eb);border-radius:var(--lb-radius,8px);padding:1rem;max-width:100%;min-width:0;overflow:hidden;word-wrap:break-word;overflow-wrap:anywhere;font-family:system-ui,sans-serif;flex-shrink:0}
 .lb-post-author{display:flex;align-items:center;gap:0.5rem;font-size:0.9rem;margin-bottom:0.5rem;min-width:0}
 .lb-avatar{width:36px;height:36px;border-radius:50%;object-fit:cover;flex-shrink:0;background:var(--lb-bg-muted,#fafafa)}
 .lb-post-author .lb-name{font-weight:600;color:var(--lb-text,#1f2937);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
