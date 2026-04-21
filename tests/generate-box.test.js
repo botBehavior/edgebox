@@ -2,41 +2,41 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { generateBoxSource, validateLayout } from "../scripts/generate_box.js";
 
-test("generateBoxSource: default grid emits grid-auto-rows:minmax(80px,auto)", () => {
+// --- Container ---
+
+test("generateBoxSource: grid layout emits .lb-layout container", () => {
+  const src = generateBoxSource({
+    boxType: "personal",
+    grid: { columns: 12 },
+    layout: [{ type: "text", col: 1, colSpan: 12, row: 1, rowSpan: 1, content: "a" }],
+  });
+  assert.match(src, /class=\\"lb-layout\\"/);
+  assert.match(src, /position:relative/);
+});
+
+test("generateBoxSource: container exposes CSS vars (--cols, --row-h, --gap, --col-w)", () => {
   const src = generateBoxSource({
     boxType: "personal",
     grid: { columns: 12, gap: "1rem" },
-    layout: [{ type: "text", col: 1, colSpan: 12, row: 1, rowSpan: 1, content: "hi" }],
+    layout: [{ type: "text", col: 1, colSpan: 12, row: 1, rowSpan: 1, content: "a" }],
   });
-  assert.match(src, /grid-auto-rows:minmax\(80px,auto\)/);
+  assert.match(src, /--cols:12/);
+  assert.match(src, /--row-h:80px/);
+  assert.match(src, /--gap:1rem/);
+  assert.match(src, /--col-w:calc\(\(100% - \(var\(--cols\) - 1\) \* var\(--gap\)\) \/ var\(--cols\)\)/);
 });
 
-test("generateBoxSource: explicit rowHeight overrides the default", () => {
+test("generateBoxSource: container height derives from max(row + rowSpan - 1)", () => {
   const src = generateBoxSource({
     boxType: "personal",
-    grid: { columns: 12, gap: "1rem", rowHeight: "120px" },
-    layout: [{ type: "text", col: 1, colSpan: 12, row: 1, rowSpan: 1, content: "hi" }],
+    grid: { columns: 12 },
+    layout: [
+      { type: "text", col: 1, colSpan: 12, row: 1, rowSpan: 1, content: "a" },
+      { type: "posts", col: 1, colSpan: 12, row: 2, rowSpan: 4 }, // extent = 5
+      { type: "text", col: 1, colSpan: 6, row: 6, rowSpan: 1, content: "b" }, // extent = 6
+    ],
   });
-  assert.match(src, /grid-auto-rows:minmax\(120px,auto\)/);
-  assert.doesNotMatch(src, /grid-auto-rows:minmax\(80px,auto\)/);
-});
-
-test("generateBoxSource: rowHeight='auto' opts out of grid-auto-rows", () => {
-  const src = generateBoxSource({
-    boxType: "personal",
-    grid: { columns: 12, gap: "1rem", rowHeight: "auto" },
-    layout: [{ type: "text", col: 1, colSpan: 12, row: 1, rowSpan: 1, content: "hi" }],
-  });
-  assert.doesNotMatch(src, /grid-auto-rows/);
-});
-
-test("generateBoxSource: rowHeight='' opts out of grid-auto-rows", () => {
-  const src = generateBoxSource({
-    boxType: "personal",
-    grid: { columns: 12, gap: "1rem", rowHeight: "" },
-    layout: [{ type: "text", col: 1, colSpan: 12, row: 1, rowSpan: 1, content: "hi" }],
-  });
-  assert.doesNotMatch(src, /grid-auto-rows/);
+  assert.match(src, /height:calc\(6 \* var\(--row-h\) \+ \(6 - 1\) \* var\(--gap\)\)/);
 });
 
 test("generateBoxSource: spec without grid emits no container at all", () => {
@@ -44,47 +44,122 @@ test("generateBoxSource: spec without grid emits no container at all", () => {
     boxType: "personal",
     layout: [{ type: "text", content: "hi" }],
   });
-  assert.doesNotMatch(src, /grid-auto-rows/);
-  assert.doesNotMatch(src, /grid-template-columns/);
+  assert.doesNotMatch(src, /lb-layout/);
+  assert.doesNotMatch(src, /--col-w/);
 });
 
-test("generateBoxSource: grid cell wrapper sets min-height:0 + overflow:hidden", () => {
+// --- Cells ---
+
+test("generateBoxSource: cells use position:absolute with calc positioning", () => {
+  const src = generateBoxSource({
+    boxType: "personal",
+    grid: { columns: 12 },
+    layout: [{ type: "text", col: 3, colSpan: 6, row: 2, rowSpan: 2, content: "a" }],
+  });
+  assert.match(src, /position:absolute/);
+  assert.match(src, /data-lb-cell/);
+  assert.match(src, /left:calc\(\(3 - 1\) \* \(var\(--col-w\) \+ var\(--gap\)\)\)/);
+  assert.match(src, /top:calc\(\(2 - 1\) \* \(var\(--row-h\) \+ var\(--gap\)\)\)/);
+  assert.match(src, /width:calc\(6 \* var\(--col-w\) \+ \(6 - 1\) \* var\(--gap\)\)/);
+  assert.match(src, /height:calc\(2 \* var\(--row-h\) \+ \(2 - 1\) \* var\(--gap\)\)/);
+});
+
+test("generateBoxSource: every cell carries overflow:auto", () => {
   const src = generateBoxSource({
     boxType: "personal",
     grid: { columns: 12 },
     layout: [
       { type: "text", col: 1, colSpan: 6, row: 1, rowSpan: 1, content: "a" },
       { type: "actor", col: 7, colSpan: 6, row: 1, rowSpan: 1, actorId: "tictactoe" },
+      { type: "posts", col: 1, colSpan: 12, row: 2, rowSpan: 4 },
     ],
   });
-  // Both per-cell wrappers should carry the overflow constraints, so neither
-  // can push the row taller than its rowSpan allocation.
-  const matches = src.match(/min-height:0;overflow:hidden;/g) || [];
-  assert.ok(matches.length >= 2, `expected at least 2 cell wrappers with overflow constraint, got ${matches.length}`);
+  const overflowCount = (src.match(/overflow:auto/g) || []).length;
+  assert.ok(overflowCount >= 3, `expected 3 cells with overflow:auto, got ${overflowCount}`);
 });
 
-test("generateBoxSource: posts with rowSpan derives a maxHeight when none set", () => {
+test("generateBoxSource: no remnants of the old grid model", () => {
+  const src = generateBoxSource({
+    boxType: "personal",
+    grid: { columns: 12 },
+    layout: [{ type: "text", col: 1, colSpan: 12, row: 1, rowSpan: 1, content: "a" }],
+  });
+  assert.doesNotMatch(src, /grid-template-columns/);
+  assert.doesNotMatch(src, /grid-auto-rows/);
+  assert.doesNotMatch(src, /grid-column:/);
+  assert.doesNotMatch(src, /grid-row:/);
+  assert.doesNotMatch(src, /min-height:0;overflow:hidden;/);
+});
+
+// --- Mobile ---
+
+test("generateBoxSource: mobile media query stacks cells vertically", () => {
+  const src = generateBoxSource({
+    boxType: "personal",
+    theme: { preset: "light" },
+    grid: { columns: 12 },
+    layout: [{ type: "text", col: 1, colSpan: 12, row: 1, rowSpan: 1, content: "a" }],
+  });
+  assert.match(src, /@media\(max-width:640px\)/);
+  assert.match(src, /\.lb-layout>\[data-lb-cell\]\{position:static!important/);
+  assert.doesNotMatch(src, /\[style\*=grid\]/); // old selector should be gone
+});
+
+// --- Configuration ---
+
+test("generateBoxSource: custom rowHeight flows into --row-h", () => {
+  const src = generateBoxSource({
+    boxType: "personal",
+    grid: { columns: 12, rowHeight: "120px" },
+    layout: [{ type: "text", col: 1, colSpan: 12, row: 1, rowSpan: 1, content: "a" }],
+  });
+  assert.match(src, /--row-h:120px/);
+  assert.doesNotMatch(src, /--row-h:80px/);
+});
+
+test("generateBoxSource: rowHeight='auto' falls back to 80px (absolute layout needs a concrete value)", () => {
+  const src = generateBoxSource({
+    boxType: "personal",
+    grid: { columns: 12, rowHeight: "auto" },
+    layout: [{ type: "text", col: 1, colSpan: 12, row: 1, rowSpan: 1, content: "a" }],
+  });
+  assert.match(src, /--row-h:80px/);
+});
+
+test("generateBoxSource: custom gap flows into --gap", () => {
+  const src = generateBoxSource({
+    boxType: "personal",
+    grid: { columns: 12, gap: "0.5rem" },
+    layout: [{ type: "text", col: 1, colSpan: 12, row: 1, rowSpan: 1, content: "a" }],
+  });
+  assert.match(src, /--gap:0\.5rem/);
+});
+
+// --- Posts View ---
+
+test("generateBoxSource: posts with no maxHeight has no internal scroll wrapper", () => {
+  // The CELL handles overflow now; posts only needs internal scroll when the
+  // author wants a TIGHTER limit than the cell provides.
   const src = generateBoxSource({
     boxType: "personal",
     grid: { columns: 12 },
     layout: [{ type: "posts", col: 1, colSpan: 12, row: 1, rowSpan: 3 }],
   });
-  // rowSpan 3 → 3*80 - 16 = 224px
-  assert.match(src, /--lb-posts-max:224px/);
-  assert.match(src, /lb-posts-scroll/);
+  assert.doesNotMatch(src, /--lb-posts-max/);
+  assert.doesNotMatch(src, /lb-posts-scroll/);
 });
 
-test("generateBoxSource: posts with explicit maxHeight wins over derived value", () => {
+test("generateBoxSource: posts with explicit maxHeight emits scroll wrapper", () => {
   const src = generateBoxSource({
     boxType: "personal",
     grid: { columns: 12 },
-    layout: [{ type: "posts", col: 1, colSpan: 12, row: 1, rowSpan: 6, maxHeight: "300px" }],
+    layout: [{ type: "posts", col: 1, colSpan: 12, row: 1, rowSpan: 3, maxHeight: "200px" }],
   });
-  assert.match(src, /--lb-posts-max:300px/);
-  assert.doesNotMatch(src, /--lb-posts-max:464px/);
+  assert.match(src, /--lb-posts-max:200px/);
+  assert.match(src, /lb-posts-scroll/);
 });
 
-test("generateBoxSource: posts with maxHeight='auto' opts out of scroll wrapper", () => {
+test("generateBoxSource: posts with maxHeight='auto' does not wrap in scroll", () => {
   const src = generateBoxSource({
     boxType: "personal",
     grid: { columns: 12 },
@@ -93,11 +168,13 @@ test("generateBoxSource: posts with maxHeight='auto' opts out of scroll wrapper"
   assert.doesNotMatch(src, /lb-posts-scroll/);
 });
 
-test("generateBoxSource: validateLayout passes for spec with rowHeight", () => {
+// --- Validation ---
+
+test("generateBoxSource: validateLayout accepts spec with rowHeight", () => {
   const v = validateLayout({
     boxType: "personal",
     grid: { columns: 12, rowHeight: "100px" },
-    layout: [{ type: "text", col: 1, colSpan: 12, row: 1, rowSpan: 1, content: "hi" }],
+    layout: [{ type: "text", col: 1, colSpan: 12, row: 1, rowSpan: 1, content: "a" }],
   });
   assert.equal(v.valid, true, v.error);
 });

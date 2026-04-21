@@ -96,18 +96,14 @@ const FRAGMENTS = {
     // Rich rendering: author chip, content with facet spans (links/mentions/tags),
     // embeds (images/external cards/quotes). Plain-text fallback when no facets.
     //
-    // Scroll behavior: the cell wrapper has overflow:hidden so the View can't
-    // push the row taller than its rowSpan allocation. Posts therefore default
-    // to scrolling INSIDE the cell, sized from rowSpan × the editor's CELL_H
-    // (80px) minus one gap. Authors can override with an explicit maxHeight
-    // (or set "auto" to disable scroll and accept clipping).
+    // The cell wrapper (absolute-positioned, overflow:auto) handles scroll
+    // for us — posts naturally flow inside the cell and scroll when they
+    // exceed its height. Authors can still pass an explicit maxHeight for
+    // a tighter INTERNAL limit than the cell itself provides.
     const explicitMax = typeof node.maxHeight === "string" ? node.maxHeight : null;
-    const rs = node.rowSpan || 1;
-    const fallbackMax = `${Math.max(80, rs * 80 - 16)}px`;
-    const maxHeight = explicitMax || fallbackMax;
-    const useScroll = maxHeight !== "auto" && maxHeight !== "" && maxHeight !== "0";
+    const useScroll = explicitMax && explicitMax !== "auto" && explicitMax !== "" && explicitMax !== "0";
     const sectionOpen = useScroll
-      ? `<section class=\\"lb-posts lb-posts-scroll\\" style=\\"--lb-posts-max:${escapeRustString(maxHeight)}\\">`
+      ? `<section class=\\"lb-posts lb-posts-scroll\\" style=\\"--lb-posts-max:${escapeRustString(explicitMax)}\\">`
       : `<section class=\\"lb-posts\\">`;
     return `
     // Posts
@@ -385,14 +381,16 @@ export function generateBoxSource(spec) {
       const cs = node.colSpan || 1;
       const row = node.row || 1;
       const rs = node.rowSpan || 1;
-      // min-height:0 lets the cell shrink below its intrinsic min-content
-      // (CSS grid quirk — without this, a cell with overflowing content pushes
-      // the row taller and inflates every other cell sharing the row).
-      // overflow:hidden enforces the rowSpan-derived size; content-heavy
-      // Views (posts, etc.) opt back into scroll inside their own section.
-      const cellBase = `min-height:0;overflow:hidden;`;
+      // Absolute positioning derived purely from (col,row,colSpan,rowSpan)
+      // and the container's CSS custom properties. Each cell is its own
+      // world — its content doesn't affect any other cell's size or
+      // position. Overflow scrolls inside the cell.
+      const leftCalc = `calc((${col} - 1) * (var(--col-w) + var(--gap)))`;
+      const topCalc = `calc((${row} - 1) * (var(--row-h) + var(--gap)))`;
+      const widthCalc = `calc(${cs} * var(--col-w) + (${cs} - 1) * var(--gap))`;
+      const heightCalc = `calc(${rs} * var(--row-h) + (${rs} - 1) * var(--gap))`;
       return `
-    html.push_str("<div style=\\"grid-column:${col}/span ${cs}; grid-row:${row}/span ${rs};${cellBase}${viewStyle.replace(/^;/, '')}\\">");
+    html.push_str("<div data-lb-cell style=\\"position:absolute;left:${leftCalc};top:${topCalc};width:${widthCalc};height:${heightCalc};overflow:auto${viewStyle}\\">");
 ${inner}
     html.push_str("</div>");`;
     }
@@ -407,30 +405,35 @@ ${inner}
     return inner;
   });
 
-  // Grid container open/close.
+  // Layout container open/close.
   //
-  // grid.rowHeight controls the minimum row height. The DSLBox editor draws
-  // each row at a fixed pixel height (CELL_H = 80px) so rowSpan visually
-  // controls cell height. The saved Box used to render rows as intrinsic
-  // (content-sized), which made small actors collapse and the layout looked
-  // very different from what the editor showed.
+  // Uses absolute positioning so each cell's size is completely independent
+  // of its neighbors — mirrors the DSLBox editor's model exactly. No CSS
+  // grid track sharing; what you sized in the editor renders at that size,
+  // with `overflow:auto` on each cell handling content that exceeds.
   //
-  // Default to minmax(80px, auto) so editor preview and saved Box agree by
-  // default. Opt out with grid.rowHeight = "auto" (or "0", or empty string)
-  // to get the old intrinsic behavior. Authors can also pass a custom value
-  // like "120px" or "6rem".
+  // grid.rowHeight keeps its name for backward compat but now controls the
+  // per-row pixel size. Default 80px matches the editor's CELL_H. "auto" /
+  // "" / "0" fall back to 80px (absolute positioning needs a concrete value).
   let gridOpen = "";
   let gridClose = "";
   if (hasGrid) {
     const cols = spec.grid.columns || 12;
     const gap = spec.grid.gap || "1rem";
     const rowHeightRaw = spec.grid.rowHeight;
-    const rowHeight = rowHeightRaw === undefined ? "80px" : String(rowHeightRaw);
-    const autoRowsCss = (rowHeight && rowHeight !== "auto" && rowHeight !== "0")
-      ? `; grid-auto-rows:minmax(${rowHeight},auto)`
-      : "";
+    const rowHeight = (rowHeightRaw && rowHeightRaw !== "auto" && rowHeightRaw !== "0")
+      ? String(rowHeightRaw)
+      : "80px";
+
+    // Container height = max extent across all cells.
+    let maxRow = 1;
+    for (const node of visibleNodes) {
+      const r = (node.row || 1) + (node.rowSpan || 1) - 1;
+      if (r > maxRow) maxRow = r;
+    }
+
     gridOpen = `
-    html.push_str("<div style=\\"display:grid; grid-template-columns:repeat(${cols},1fr); gap:${gap}${autoRowsCss}\\">");`;
+    html.push_str("<div class=\\"lb-layout\\" style=\\"--cols:${cols};--row-h:${rowHeight};--gap:${gap};--col-w:calc((100% - (var(--cols) - 1) * var(--gap)) / var(--cols));position:relative;width:100%;height:calc(${maxRow} * var(--row-h) + (${maxRow} - 1) * var(--gap))\\">");`;
     gridClose = `
     html.push_str("</div>");`;
   }
@@ -468,7 +471,7 @@ ${inner}
     themeBlock += `
     html.push_str("a{color:var(--box-accent);}");
     html.push_str("img{max-width:100%;height:auto;}");
-    html.push_str("@media(max-width:640px){body{padding:1rem;}[style*=grid]{display:flex!important;flex-direction:column!important;gap:1rem!important;}[style*=grid]>div{grid-column:auto!important;grid-row:auto!important;width:100%!important;padding:0.75rem;}}");
+    html.push_str("@media(max-width:640px){body{padding:1rem;}.lb-layout{height:auto!important}.lb-layout>[data-lb-cell]{position:static!important;width:100%!important;height:auto!important;left:auto!important;top:auto!important;margin-bottom:var(--gap,1rem)}}");
     html.push_str("</style>");`;
   }
 

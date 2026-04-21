@@ -33,7 +33,7 @@
         "rowHeight": {
           "type": "string",
           "maxLength": 20,
-          "description": "Minimum CSS row height (e.g. '80px', '6rem'). Set to 'auto' to use intrinsic content height. Mirrors the DSLBox editor's per-cell pixel size so layouts visually match what the user sees during editing."
+          "description": "Per-row pixel height for the absolute-positioned layout (e.g. '80px', '6rem'). Mirrors the DSLBox editor's per-cell size so saved Boxes render at the dimensions the author sized. Default 80px. 'auto' / empty falls back to the default (absolute layout needs a concrete value)."
         }
       }
     },
