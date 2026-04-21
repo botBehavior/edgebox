@@ -125,10 +125,27 @@ self.onmessage = async (e) => {
   }
 };
 
+// Fans a load.* lifecycle event to the main thread AND to the agent wasm
+// as an `inference.status` event so the agent's internal state.model_status
+// + state.model_ready stay in sync with what `_model` actually is. Without
+// this, the agent's ReAct prompt (which checks model_ready) would think the
+// model is off even while it's happily running inference for the agent.
+function postLoadEvent(msg) {
+  self.postMessage(msg);
+  if (!_agentInstance) return;
+  if (msg.type === "load.progress") {
+    handleAgentUpdate({ type: "inference.status", progress: msg.progress });
+  } else if (msg.type === "load.ready") {
+    handleAgentUpdate({ type: "inference.status", status: "ready" });
+  } else if (msg.type === "load.error") {
+    handleAgentUpdate({ type: "inference.status", status: "error", error: msg.error });
+  }
+}
+
 async function handleLoad(modelId, dtype) {
   if (!_hasWebGPU) {
     _mockMode = true;
-    self.postMessage({ type: "load.ready", mock: true });
+    postLoadEvent({ type: "load.ready", mock: true });
     drainPendingGenerations();
     return;
   }
@@ -138,7 +155,7 @@ async function handleLoad(modelId, dtype) {
   try {
     // Stage 1: Import transformers.js from CDN
     console.log("[inference] Stage 1: Importing transformers.js from", CDN_URL);
-    self.postMessage({ type: "load.progress", progress: { stage: "importing", status: "Importing transformers.js library..." } });
+    postLoadEvent({ type: "load.progress", progress: { stage: "importing", status: "Importing transformers.js library..." } });
 
     let importStart = Date.now();
     _transformers = await import(CDN_URL);
@@ -159,13 +176,13 @@ async function handleLoad(modelId, dtype) {
 
     // Stage 2: Load tokenizer
     console.log("[inference] Stage 2: Loading tokenizer for", modelId);
-    self.postMessage({ type: "load.progress", progress: { stage: "tokenizer", status: "Loading tokenizer..." } });
+    postLoadEvent({ type: "load.progress", progress: { stage: "tokenizer", status: "Loading tokenizer..." } });
     _tokenizer = await AutoTokenizer.from_pretrained(modelId);
     console.log("[inference] Tokenizer loaded");
 
     // Stage 3: Load model (this is the big download ~3GB)
     console.log("[inference] Stage 3: Loading model", modelId, "dtype:", dtype);
-    self.postMessage({ type: "load.progress", progress: { stage: "model", status: "Downloading model weights (~3 GB)..." } });
+    postLoadEvent({ type: "load.progress", progress: { stage: "model", status: "Downloading model weights (~3 GB)..." } });
     _model = await Gemma4ForConditionalGeneration.from_pretrained(modelId, {
       dtype,
       device: "webgpu",
@@ -177,14 +194,14 @@ async function handleLoad(modelId, dtype) {
         } else {
           console.log("[inference] Progress:", progress.status, progress.file || "");
         }
-        self.postMessage({ type: "load.progress", progress: { ...progress, stage: "model" } });
+        postLoadEvent({ type: "load.progress", progress: { ...progress, stage: "model" } });
       },
     });
     console.log("[inference] Model loaded");
 
     // Stage 4: Warmup — compile WebGPU shaders
     console.log("[inference] Stage 4: Warmup (shader compilation)");
-    self.postMessage({ type: "load.progress", progress: { stage: "warmup", status: "Compiling WebGPU shaders..." } });
+    postLoadEvent({ type: "load.progress", progress: { stage: "warmup", status: "Compiling WebGPU shaders..." } });
     const warmupInputs = buildInputs(null, "hi");
     console.log("[inference] Warmup input keys:", Object.keys(warmupInputs));
     await _model.generate({
@@ -194,14 +211,14 @@ async function handleLoad(modelId, dtype) {
 
     console.log("[inference] Warmup complete — model ready");
     _loading = false;
-    self.postMessage({ type: "load.ready", mock: false });
+    postLoadEvent({ type: "load.ready", mock: false });
     drainPendingGenerations();
   } catch (err) {
     console.error("[inference] Load failed:", err);
     console.error("[inference] Stack:", err.stack || "no stack");
     _loading = false;
     _mockMode = true;
-    self.postMessage({ type: "load.error", error: err.message || String(err) });
+    postLoadEvent({ type: "load.error", error: err.message || String(err) });
     drainPendingGenerations();
   }
 }
