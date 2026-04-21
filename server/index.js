@@ -1087,11 +1087,11 @@ async function handleBoxWasm(req, res, username) {
     return;
   }
   // ETag from content hash so layouts recompiled with different content
-  // invalidate cleanly. Browsers revalidate via If-None-Match; unchanged
-  // Boxes return 304 Not Modified.
+  // invalidate cleanly. Browsers revalidate via If-None-Match (no-cache
+  // forces it); unchanged Boxes return 304 Not Modified.
   const etag = `W/"${createHash("sha1").update(boxWasm).digest("hex").slice(0, 16)}"`;
   if (req.headers["if-none-match"] === etag) {
-    res.writeHead(304, { "ETag": etag, "Cache-Control": "public, max-age=60, must-revalidate" });
+    res.writeHead(304, { "ETag": etag, "Cache-Control": "no-cache" });
     res.end();
     return;
   }
@@ -1099,7 +1099,7 @@ async function handleBoxWasm(req, res, username) {
     "Content-Type": "application/wasm",
     "X-Content-Type-Options": "nosniff",
     "ETag": etag,
-    "Cache-Control": "public, max-age=60, must-revalidate",
+    "Cache-Control": "no-cache",
   });
   res.end(boxWasm);
 }
@@ -1841,10 +1841,17 @@ async function serveFileCached(req, res, filePath, mime) {
   }
   const etag = `W/"${st.size}-${Math.floor(st.mtimeMs)}"`;
   const inm = req.headers["if-none-match"];
+  // no-cache + ETag: browser ALWAYS revalidates but gets a 304 Not Modified
+  // (~50 bytes over the wire) when the file hasn't changed. On rebuild the
+  // ETag changes and the new bytes ship. Better than max-age for fast
+  // iteration — users don't get stuck on stale wasm for minutes after a
+  // deploy. The SPA-nav perf win comes from the 304, not from skipping the
+  // revalidation entirely.
+  const cacheControl = "no-cache";
   if (inm && inm === etag) {
     res.writeHead(304, {
       "ETag": etag,
-      "Cache-Control": "public, max-age=300, must-revalidate",
+      "Cache-Control": cacheControl,
     });
     res.end();
     return;
@@ -1855,7 +1862,7 @@ async function serveFileCached(req, res, filePath, mime) {
       "Content-Type": mime,
       "X-Content-Type-Options": "nosniff",
       "ETag": etag,
-      "Cache-Control": "public, max-age=300, must-revalidate",
+      "Cache-Control": cacheControl,
     });
     res.end(data);
   } catch {
