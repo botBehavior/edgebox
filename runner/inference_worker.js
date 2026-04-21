@@ -520,9 +520,24 @@ function emitAgentStatus() {
   let state = null;
   try { state = json ? JSON.parse(json) : null; } catch {}
   if (!state) return;
-  const modelStatus = state.model_ready
-    ? "ready"
-    : (state.model_status || (_loading ? "loading" : (_model ? "ready" : "off")));
+  // _model and _loading are the ground truth for what's happening in THIS
+  // worker session. state.model_{ready,status} may be stale after rehydrate
+  // from IndexedDB (e.g. prior session had the model loaded but this worker
+  // hasn't loaded it yet). When they diverge, trust the worker globals.
+  let modelStatus;
+  if (_model) {
+    modelStatus = "ready";
+  } else if (_loading) {
+    // Report the agent's current load stage if it has one, else generic loading.
+    const stage = state.model_status;
+    modelStatus = stage && stage !== "off" && stage !== "idle" && stage !== "ready"
+      ? stage
+      : "loading";
+  } else if (state.model_status === "error") {
+    modelStatus = "error";
+  } else {
+    modelStatus = "off";
+  }
   self.postMessage({
     type: "agent.status",
     phase: state.phase || "idle",

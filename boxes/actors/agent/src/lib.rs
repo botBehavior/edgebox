@@ -285,7 +285,7 @@ fn actor_init(config: serde_json::Value) -> State {
         username,
         page_owner,
         model_consented: false,
-        model_status: "idle".to_string(),
+        model_status: "off".to_string(),
         model_ready: false,
         load_detail: String::new(),
         needs_load: false,

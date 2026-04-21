@@ -56,6 +56,12 @@ struct State {
     /// Whether the consent button has been clicked; prevents flash between
     /// click and the first agent.status update.
     consent_pending: bool,
+    /// Whether we've received at least one agent.status event from the
+    /// runtime agent. Before that, we don't know whether the model is
+    /// loaded or the user needs to consent — so the consent screen would
+    /// flash every nav. With this flag we render a "Connecting..." stub
+    /// until the worker tells us the real state.
+    has_heard_agent: bool,
     error: String,
     /// Publish-as-matter flow.
     published: bool,
@@ -86,6 +92,7 @@ fn actor_init(config: serde_json::Value) -> State {
         model_ready: false,
         load_detail: String::new(),
         consent_pending: false,
+        has_heard_agent: false,
         error: String::new(),
         published: false,
         publish_pending: false,
@@ -159,12 +166,15 @@ fn actor_update(mut state: State, event: serde_json::Value) -> State {
         }
         "agent.status" => {
             // modelStatus ∈ {off, importing, tokenizer, model, warmup, ready, error}
-            // phase is ignored here (shown on /agent); generating drives the
-            // in-flight spinner.
+            // Treat "idle" as a synonym for "off" — the agent's internal
+            // default before it's had a chance to sync with the worker's
+            // _model variable. Either way: not loaded, not loading.
+            state.has_heard_agent = true;
             if let Some(m) = event.get("modelStatus").and_then(|v| v.as_str()) {
-                state.model_status = m.to_string();
-                state.model_ready = m == "ready";
-                if m == "ready" || m == "error" {
+                let normalized = if m == "idle" { "off" } else { m };
+                state.model_status = normalized.to_string();
+                state.model_ready = normalized == "ready";
+                if normalized == "ready" || normalized == "error" {
                     state.consent_pending = false;
                 }
             }
@@ -236,6 +246,15 @@ fn actor_render(state: &State) -> ActorOutput {
         // Visitor view — just a placeholder.
         html.push_str("<div style=\"flex:1;display:flex;align-items:center;justify-content:center;color:#6b7280;font-size:0.9rem\">");
         html.push_str("AI-powered chat");
+        html.push_str("</div>");
+    } else if !state.has_heard_agent {
+        // Before the first agent.status arrives we don't know whether the
+        // model is loaded, loading, or needs consent. Render a neutral
+        // "Connecting..." placeholder instead of flashing the consent
+        // screen for the ~100-500 ms it takes the worker to boot.
+        html.push_str("<div style=\"flex:1;display:flex;align-items:center;justify-content:center;flex-direction:column;gap:0.5rem;color:#9ca3af;font-size:0.85rem\">");
+        html.push_str("<div style=\"font-size:1.25rem\">&#x2728;</div>");
+        html.push_str("<div>Connecting to agent...</div>");
         html.push_str("</div>");
     } else if state.model_status == "off" && !state.consent_pending {
         // Consent flow — model not downloaded yet.
