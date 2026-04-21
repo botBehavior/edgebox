@@ -270,8 +270,11 @@ async function initActors(container) {
       // Show skeleton placeholder while loading
       el.innerHTML = '<div class="lb-skeleton" style="height:60px;margin:4px"></div>';
 
-      // Fetch Actor wasm from bundle (cache-bust with timestamp)
-      const wasmUrl = `/box-assets/${user}/actors/${actorId}.wasm?v=${Date.now()}`;
+      // Fetch Actor wasm from bundle. No cache-buster — the server sets
+      // ETag headers so browsers can conditionally re-fetch only when the
+      // file actually changes. SPA nav between pages hits the browser
+      // cache instead of pulling 50-200 KB × N-actors every time.
+      const wasmUrl = `/box-assets/${user}/actors/${actorId}.wasm`;
       const resp = await fetch(wasmUrl);
       if (!resp.ok) {
         console.warn(`[linkbox] actor wasm fetch failed`, { actorId, user, wasmUrl, status: resp.status });

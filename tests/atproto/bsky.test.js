@@ -1,7 +1,12 @@
-import test from "node:test";
+import test, { beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import { withFetchStub } from "../helpers/fetch_stub.js";
-import { hydratePostViews, listReposts, getProfileDetails } from "../../server/atproto/bsky.js";
+import { hydratePostViews, listReposts, getProfileDetails, _clearBskyCache } from "../../server/atproto/bsky.js";
+
+// The bsky module has a TTL cache shared across all callers (by design —
+// it's what makes SPA nav fast). Tests must be independent of each other,
+// so clear it between every test.
+beforeEach(() => _clearBskyCache());
 
 const ALICE_POST_URI = "at://did:plc:alice/app.bsky.feed.post/abc";
 const BOB_POST_URI = "at://did:plc:bob/app.bsky.feed.post/xyz";

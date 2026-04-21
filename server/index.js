@@ -1,5 +1,6 @@
 import { createServer } from "node:http";
-import { readFile, writeFile, mkdir } from "node:fs/promises";
+import { readFile, writeFile, mkdir, stat } from "node:fs/promises";
+import { createHash } from "node:crypto";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { getProfile, getBox, getLayout, saveProfile, listProfiles, addPost, getSubscriptions, subscribe, unsubscribe, getAggregatedFeed, saveSubscriptions, getAssetPath, getCatalog, saveCatalog, addCatalogItem, removeCatalogItem, getMarketplaceWasm, saveMarketplaceWasm, getUserActorIds, getCatalogItem, getUserManifest } from "./store.js";
@@ -1085,9 +1086,20 @@ async function handleBoxWasm(req, res, username) {
     res.end("Box not found");
     return;
   }
+  // ETag from content hash so layouts recompiled with different content
+  // invalidate cleanly. Browsers revalidate via If-None-Match; unchanged
+  // Boxes return 304 Not Modified.
+  const etag = `W/"${createHash("sha1").update(boxWasm).digest("hex").slice(0, 16)}"`;
+  if (req.headers["if-none-match"] === etag) {
+    res.writeHead(304, { "ETag": etag, "Cache-Control": "public, max-age=60, must-revalidate" });
+    res.end();
+    return;
+  }
   res.writeHead(200, {
     "Content-Type": "application/wasm",
     "X-Content-Type-Options": "nosniff",
+    "ETag": etag,
+    "Cache-Control": "public, max-age=60, must-revalidate",
   });
   res.end(boxWasm);
 }
@@ -1650,6 +1662,14 @@ async function handleBoxAsset(req, res, username, assetPath) {
     return;
   }
 
+  // Wasm is the hot path — cached with ETag so SPA nav reuses bytes
+  // across pages. Everything else (user-uploaded images/audio) served
+  // fresh since we can't reason about their change cadence.
+  if (mime === "application/wasm") {
+    await serveFileCached(req, res, filePath, mime);
+    return;
+  }
+
   try {
     const data = await readFile(filePath);
     res.writeHead(200, {
@@ -1789,9 +1809,55 @@ async function handleAgentInvoke(req, res, targetUser, session) {
 
 async function handleStatic(req, res, entry) {
   try {
+    // Binary assets (wasm) should be cached aggressively by the browser
+    // and revalidated via ETag. Text assets are currently served fresh
+    // every time since they change frequently during development — we can
+    // tighten those later.
+    if (entry.type === "application/wasm") {
+      await serveFileCached(req, res, entry.path, entry.type);
+      return;
+    }
     const content = await readFile(entry.path, "utf-8");
     setHeaders(res, 200, `${entry.type}; charset=utf-8`);
     res.end(content);
+  } catch {
+    setHeaders(res, 404, "text/plain; charset=utf-8");
+    res.end("Not found");
+  }
+}
+
+/**
+ * Serve a file with HTTP caching. Uses file size + mtime as a weak ETag
+ * so the browser can revalidate cheaply (304 Not Modified) instead of
+ * re-downloading bytes it already has. Critical for actor wasm that's
+ * fetched on every SPA navigation.
+ */
+async function serveFileCached(req, res, filePath, mime) {
+  let st;
+  try { st = await stat(filePath); } catch {
+    setHeaders(res, 404, "text/plain; charset=utf-8");
+    res.end("Not found");
+    return;
+  }
+  const etag = `W/"${st.size}-${Math.floor(st.mtimeMs)}"`;
+  const inm = req.headers["if-none-match"];
+  if (inm && inm === etag) {
+    res.writeHead(304, {
+      "ETag": etag,
+      "Cache-Control": "public, max-age=300, must-revalidate",
+    });
+    res.end();
+    return;
+  }
+  try {
+    const data = await readFile(filePath);
+    res.writeHead(200, {
+      "Content-Type": mime,
+      "X-Content-Type-Options": "nosniff",
+      "ETag": etag,
+      "Cache-Control": "public, max-age=300, must-revalidate",
+    });
+    res.end(data);
   } catch {
     setHeaders(res, 404, "text/plain; charset=utf-8");
     res.end("Not found");
