@@ -440,12 +440,13 @@ fn actor_render(state: &State) -> ActorOutput {
         }));
     }
 
-    // Emit pending SAY as agent.directive.send
+    // Emit pending SAY as agent.directive.send (role:assistant so ai-chat shows it without re-inferring)
     if let Some(text) = &state.pending_say {
         commands.push(serde_json::json!({
             "type": "agent.directive.send",
             "directive": {
-                "instruction": text
+                "instruction": text,
+                "role": "assistant"
             }
         }));
     }

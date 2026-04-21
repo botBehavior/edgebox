@@ -246,6 +246,10 @@ async function initActors(container) {
           if (actorId === "agent-reason") {
             config.actors = userData.actors || [];
           }
+          // Tell ai-chat whether agent-reason is present so it routes through it
+          if (actorId === "ai-chat") {
+            config.hasReasoning = (userData.actors || []).some((a) => a.id === "agent-reason");
+          }
         } catch {}
       }
       const configJson = JSON.stringify(config);
