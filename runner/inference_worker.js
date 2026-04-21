@@ -509,12 +509,16 @@ function emitAgentStatus() {
 
 async function instantiateAgent({ restoredState }) {
   if (!_agentWasmBytes) return;
-  if (_agentInstance) {
-    try { _agentInstance.destroy(); } catch {}
-    _agentInstance = null;
-  }
+  // Create the new instance BEFORE tearing down the old one so there's
+  // never a window where _agentInstance is null and snapshot/ask calls
+  // would otherwise fail. This matters during per-nav re-instantiation.
   const cfg = buildAgentConfig(restoredState);
-  _agentInstance = await createActor(_agentWasmBytes, JSON.stringify(cfg));
+  const next = await createActor(_agentWasmBytes, JSON.stringify(cfg));
+  const old = _agentInstance;
+  _agentInstance = next;
+  if (old) {
+    try { old.destroy(); } catch {}
+  }
 }
 
 function buildAgentConfig(restoredState) {

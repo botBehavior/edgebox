@@ -352,6 +352,24 @@ async function initActors(container) {
   for (const { cmd, instance, el, autonomy } of deferredCommands) {
     processCommands([cmd], instance, el, autonomy);
   }
+
+  // Replay the runtime agent's current status to the freshly-mounted
+  // actors. The shell-level subscription in ensureAgentToolHandler fires
+  // ONCE per SPA session with cached status, but that happens before
+  // initActors populates _actorInstances — so actors that consume
+  // agent.status would otherwise miss the initial reading. Pull now.
+  try {
+    const agent = await import("/runner/agent_client.js");
+    const s = agent.getStatus();
+    if (s && s.modelStatus) {
+      dispatchPlatformEvent({
+        type: "agent.status",
+        phase: s.phase,
+        modelStatus: s.modelStatus,
+        generating: s.generating,
+      });
+    }
+  } catch {}
 }
 
 /**

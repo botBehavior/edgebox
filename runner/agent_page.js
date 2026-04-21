@@ -176,9 +176,19 @@ export async function renderAgentPage(root) {
 
   let lastStatus = null;
   let timer = null;
+  let bootRetries = 0;
 
   const paint = async () => {
-    const state = await requestSnapshot();
+    let state = await requestSnapshot();
+    // Cold-start race: app.js's startAgent is async; if we navigate to
+    // /agent very early, the worker may not have instantiated the agent
+    // wasm yet. Retry a couple times before giving up.
+    if (!state && bootRetries < 5) {
+      bootRetries++;
+      setTimeout(paint, 400);
+      root.innerHTML = `<div style="padding:2rem;text-align:center;color:#9ca3af">Starting agent...</div>`;
+      return;
+    }
     root.innerHTML = renderState(state, lastStatus);
     // Wire buttons (re-bound after each paint since innerHTML wipes them).
     const consentBtn = root.querySelector("#agent-consent-btn");
