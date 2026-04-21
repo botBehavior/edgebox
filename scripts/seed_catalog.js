@@ -13,7 +13,7 @@ const catalog = {
       name: "AI Chat",
       description: "Conversational AI interface — streams inference responses in a chat UI",
       tags: ["agent", "inference", "chat"],
-      size: 109798,
+      size: 109790,
       author: "dist",
       class: "agent-surface",
       emits: ["inference.complete", "inference.interrupt", "matter.publish"],

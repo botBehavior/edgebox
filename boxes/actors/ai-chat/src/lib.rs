@@ -72,7 +72,7 @@ fn actor_init(config: serde_json::Value) -> State {
     let page_owner = config.get("pageOwner").and_then(|v| v.as_str())
         .unwrap_or("").to_string();
     let system_prompt = config.get("systemPrompt").and_then(|v| v.as_str())
-        .unwrap_or("You are a helpful assistant on a linkBox page. Be concise and friendly.")
+        .unwrap_or("You are a helpful assistant on a edgeBox page. Be concise and friendly.")
         .to_string();
 
     State {
@@ -227,7 +227,7 @@ fn actor_render(state: &State) -> ActorOutput {
     let mut html = String::with_capacity(4096);
     let mut commands: Vec<serde_json::Value> = vec![];
 
-    html.push_str("<div style=\"font-family:system-ui,sans-serif;max-width:400px;margin:0 auto;border:1px solid #e5e7eb;border-radius:12px;overflow:hidden;display:flex;flex-direction:column;height:420px;background:#fff\">");
+    html.push_str("<div style=\"font-family:system-ui,sans-serif;width:100%;height:100%;min-height:0;border:1px solid #e5e7eb;border-radius:12px;overflow:hidden;display:flex;flex-direction:column;background:#fff\">");
 
     // Header
     html.push_str("<div style=\"padding:0.75rem 1rem;border-bottom:1px solid #e5e7eb;background:#fafafa;flex-shrink:0\">");
