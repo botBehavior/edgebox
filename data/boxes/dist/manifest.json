@@ -87,7 +87,7 @@
       "name": "Compose",
       "description": "Create and publish posts to your feed",
       "tags": ["social", "content"],
-      "size": 83328,
+      "size": 87727,
       "author": "dist",
       "class": "micro-actor",
       "emits": ["matter.publish"],
@@ -222,6 +222,31 @@
         }
       ],
       "state_summary": "captured events, user-provided context text, entry count"
+    },
+    {
+      "id": "feed-context",
+      "wasm": "actors/feed-context.wasm",
+      "name": "Feed Context",
+      "description": "Provides social feed data to the agent for theme analysis and content suggestions",
+      "tags": ["social", "context", "agent"],
+      "size": 79413,
+      "author": "dist",
+      "class": "micro-actor",
+      "emits": [],
+      "consumes": ["platform.feed"],
+      "renderMode": "standard",
+      "visibility": "public",
+      "autonomy": {},
+      "skills": [
+        {
+          "name": "get_feed",
+          "description": "Get recent posts from your social feed for theme analysis",
+          "params": {},
+          "event": { "type": "get_feed" },
+          "returns": "Recent post summaries from your feed"
+        }
+      ],
+      "state_summary": "cached feed posts, load status"
     },
     {
       "id": "agent-reason",

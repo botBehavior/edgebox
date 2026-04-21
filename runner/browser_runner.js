@@ -159,6 +159,12 @@ export async function mountBox({ wasmUrl, inputJson, containerId }) {
 
   // Initialize formal Actors (init/update/render Wasm modules)
   await initActors(container);
+
+  // Pre-fetch social feed and dispatch to subscribing actors (e.g. feed-context)
+  fetch("/api/feed")
+    .then((r) => r.json())
+    .then((data) => { if (data.posts) dispatchPlatformEvent({ type: "platform.feed", posts: data.posts }); })
+    .catch(() => {});
 }
 
 // --- Formal Actor System ---

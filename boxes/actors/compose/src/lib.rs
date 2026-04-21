@@ -9,6 +9,12 @@ use serde::{Deserialize, Serialize};
 use sdk::ActorOutput;
 
 #[derive(Serialize, Deserialize, Clone)]
+struct Draft {
+    title: String,
+    content: String,
+}
+
+#[derive(Serialize, Deserialize, Clone)]
 pub struct State {
     title: String,
     content: String,
@@ -16,6 +22,7 @@ pub struct State {
     submitting: bool,
     submitted: bool,
     error: Option<String>,
+    pending_draft: Option<Draft>,
 }
 
 fn escape_html(s: &str) -> String {
@@ -41,6 +48,7 @@ pub fn actor_init(_config: serde_json::Value) -> State {
         submitting: false,
         submitted: false,
         error: None,
+        pending_draft: None,
     }
 }
 
@@ -86,6 +94,24 @@ pub fn actor_update(mut state: State, event: serde_json::Value) -> State {
             state.submitted = false;
             state.error = None;
         }
+        "agent.compose" => {
+            let title = event.get("title").and_then(|v| v.as_str()).unwrap_or("").to_string();
+            let content = event.get("content").and_then(|v| v.as_str()).unwrap_or("").to_string();
+            if !title.is_empty() || !content.is_empty() {
+                state.pending_draft = Some(Draft { title, content });
+            }
+        }
+        "publish-draft" => {
+            if let Some(draft) = state.pending_draft.take() {
+                state.title = draft.title;
+                state.content = draft.content;
+                state.submitting = true;
+                state.error = None;
+            }
+        }
+        "discard-draft" => {
+            state.pending_draft = None;
+        }
         _ => {}
     }
 
@@ -98,7 +124,19 @@ pub fn actor_render(state: &State) -> ActorOutput {
 
     html.push_str("<div style=\"background:#fff;border:1px solid #e0e0e0;border-radius:8px;padding:1rem;margin-bottom:1.5rem;font-family:system-ui,sans-serif\">");
 
-    if state.submitted {
+    if let Some(ref draft) = state.pending_draft {
+        let title_esc = escape_html(&draft.title);
+        let content_esc = escape_html(&draft.content);
+        html.push_str("<div style=\"margin-bottom:0.5rem;font-size:0.8rem;font-weight:600;color:#6b7280;text-transform:uppercase;letter-spacing:0.05em\">Draft ready</div>");
+        if !draft.title.is_empty() {
+            html.push_str(&format!("<div style=\"font-weight:600;margin-bottom:0.25rem\">{}</div>", title_esc));
+        }
+        html.push_str(&format!("<div style=\"color:#374151;margin-bottom:0.75rem;white-space:pre-wrap\">{}</div>", content_esc));
+        html.push_str("<div style=\"display:flex;gap:0.5rem\">");
+        html.push_str("<button data-actor-event='{\"type\":\"publish-draft\"}' style=\"padding:0.4rem 1rem;background:#2563eb;color:#fff;border:none;border-radius:4px;cursor:pointer;font-size:0.9rem\">Publish</button>");
+        html.push_str("<button data-actor-event='{\"type\":\"discard-draft\"}' style=\"padding:0.4rem 1rem;background:#fff;color:#6b7280;border:1px solid #d1d5db;border-radius:4px;cursor:pointer;font-size:0.9rem\">Discard</button>");
+        html.push_str("</div>");
+    } else if state.submitted {
         html.push_str("<div style=\"text-align:center;padding:1rem\">");
         html.push_str("<div style=\"color:#16a34a;font-weight:500;margin-bottom:0.5rem\">Published!</div>");
         html.push_str("<button data-actor-event='{\"type\":\"reset\"}' style=\"padding:0.3rem 1rem;border:1px solid #ccc;border-radius:4px;background:#fff;cursor:pointer\">Compose another</button>");
