@@ -151,24 +151,24 @@
       "id": "ai-chat",
       "wasm": "actors/ai-chat.wasm",
       "name": "AI Chat",
-      "description": "Conversational AI interface — streams inference responses in a chat UI",
+      "description": "Conversational AI interface — streams inference responses in a chat UI. Pairs with the agent actor via agent.ask/agent.tell, or falls back to direct inference when no agent is present.",
       "tags": ["agent", "inference", "chat"],
-      "size": 111088,
+      "size": 109701,
       "author": "dist",
       "class": "agent-surface",
-      "emits": ["inference.complete", "inference.interrupt", "matter.publish"],
-      "consumes": ["inference.token", "inference.result", "inference.error", "inference.status", "agent.directive", "agent.context.update"],
-      "autonomy": { "inference.*": "auto", "matter.publish": "confirm" },
+      "emits": ["inference.complete", "inference.interrupt", "agent.ask", "matter.publish"],
+      "consumes": ["inference.token", "inference.result", "inference.error", "inference.status", "agent.tell"],
+      "autonomy": { "inference.*": "auto", "agent.ask": "auto", "matter.publish": "confirm" },
       "requires": { "services": ["inference"] },
       "renderMode": "dual",
       "visibility": "public",
       "skills": [
         {
           "name": "send_message",
-          "description": "Send a message in the AI chat conversation",
+          "description": "Send a message in the AI chat conversation. Routes through the agent if present, otherwise uses direct inference.",
           "params": { "text": "message text" },
-          "event": { "type": "agent.directive", "instruction": "{text}" },
-          "returns": "Message sent, AI response streamed"
+          "event": { "type": "agent.ask", "instruction": "{text}" },
+          "returns": "Message sent; response appears in chat"
         }
       ],
       "state_summary": "conversation messages, generating status, model ready"

@@ -242,13 +242,20 @@ async function initActors(container) {
             actorConsumes = actorMeta.consumes || [];
             actorAutonomy = actorMeta.autonomy || {};
           }
-          // Pass full actors list to agent-reason for directory building
-          if (actorId === "agent-reason") {
+          // Pass full actors list to the agent (and legacy agent-reason)
+          // for skill-directory building.
+          if (actorId === "agent" || actorId === "agent-reason") {
             config.actors = userData.actors || [];
           }
-          // Tell ai-chat whether agent-reason is present so it routes through it
+          // ai-chat routes user input through the agent when present.
+          // hasAgent covers both the new `agent` and the legacy `agent-reason`
+          // so users mid-migration don't break. ai-chat's new protocol
+          // (agent.ask / agent.tell) only matches the new agent; users with
+          // the legacy agent-reason should keep the pre-rescope ai-chat.
           if (actorId === "ai-chat") {
-            config.hasReasoning = (userData.actors || []).some((a) => a.id === "agent-reason");
+            const actors = userData.actors || [];
+            config.hasAgent = actors.some((a) => a.id === "agent");
+            config.hasReasoning = actors.some((a) => a.id === "agent-reason");
           }
         } catch {}
       }
@@ -456,13 +463,33 @@ function executeCommand(cmd, actorInstance, actorEl) {
         });
         break;
       case "agent.directive.send":
+        // Legacy: emitted by agent-reason. Kept for backward compat with
+        // users on the pre-consolidation stack.
         if (cmd.directive) {
           dispatchPlatformEvent({ type: "agent.directive", ...cmd.directive });
         }
         break;
       case "agent.context.update":
+        // Legacy: emitted by agent-context. Kept for backward compat.
         if (cmd.context !== undefined) {
           dispatchPlatformEvent({ type: "agent.context.update", context: cmd.context });
+        }
+        break;
+      case "agent.ask":
+        // ai-chat → agent: user instruction. One of the two events in the
+        // new brain+surface protocol.
+        if (cmd.instruction) {
+          dispatchPlatformEvent({ type: "agent.ask", instruction: cmd.instruction });
+        }
+        break;
+      case "agent.tell":
+        // agent → ai-chat (or future surfaces): assistant reply or status.
+        if (cmd.text) {
+          dispatchPlatformEvent({
+            type: "agent.tell",
+            text: cmd.text,
+            role: cmd.role || "assistant",
+          });
         }
         break;
       case "actor.invoke":

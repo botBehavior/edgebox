@@ -58,10 +58,10 @@ struct State {
     publish_pending: bool,
     /// System prompt (configurable by the owner)
     system_prompt: String,
-    /// Supplementary context from agent-context actor
-    agent_context: String,
-    /// Whether agent-reason is present — routes user input through it instead of direct inference
-    has_reasoning: bool,
+    /// Whether the `agent` actor is present — routes user input through it
+    /// via agent.ask instead of calling inference directly. The agent owns
+    /// its own context, so ai-chat no longer tracks agent_context.
+    has_agent: bool,
 }
 
 fn actor_init(config: serde_json::Value) -> State {
@@ -76,7 +76,11 @@ fn actor_init(config: serde_json::Value) -> State {
     let system_prompt = config.get("systemPrompt").and_then(|v| v.as_str())
         .unwrap_or("You are a helpful assistant on a edgeBox page. Be concise and friendly.")
         .to_string();
-    let has_reasoning = config.get("hasReasoning").and_then(|v| v.as_bool()).unwrap_or(false);
+    // hasAgent is injected by browser_runner when the `agent` actor is
+    // mounted on the same page. When true, ai-chat routes user messages
+    // to the agent via agent.ask and waits for agent.tell; when false,
+    // it falls back to direct inference (same flow as before).
+    let has_agent = config.get("hasAgent").and_then(|v| v.as_bool()).unwrap_or(false);
 
     State {
         messages: Vec::new(),
@@ -93,8 +97,7 @@ fn actor_init(config: serde_json::Value) -> State {
         published: false,
         publish_pending: false,
         system_prompt,
-        agent_context: String::new(),
-        has_reasoning,
+        has_agent,
     }
 }
 
@@ -126,7 +129,11 @@ fn actor_update(mut state: State, event: serde_json::Value) -> State {
                         state.error.clear();
                         state.generating = true;
                         state.streaming_text.clear();
-                        if !state.has_reasoning {
+                        if !state.has_agent {
+                            // Direct inference path sets a request_id it
+                            // will match against its own inference.* events.
+                            // With an agent, request_id stays empty — the
+                            // agent owns its own inference cycle.
                             state.request_counter += 1;
                             state.request_id = format!("ai-{}", state.request_counter);
                         }
@@ -204,34 +211,20 @@ fn actor_update(mut state: State, event: serde_json::Value) -> State {
                 _ => {}
             }
         }
-        "agent.directive" => {
-            let instruction = event.get("instruction").and_then(|i| i.as_str()).unwrap_or("");
-            let role = event.get("role").and_then(|r| r.as_str()).unwrap_or("user");
-            if !instruction.is_empty() {
-                if role == "assistant" {
-                    // Response from agent-reason — display as assistant message, stop waiting
-                    state.messages.push(Message {
-                        role: Role::Assistant,
-                        text: instruction.to_string(),
-                    });
-                    state.generating = false;
-                    state.streaming_text.clear();
-                } else if !state.generating && state.model_ready {
-                    // Programmatic user directive — trigger inference
-                    state.messages.push(Message {
-                        role: Role::User,
-                        text: instruction.to_string(),
-                    });
-                    state.request_counter += 1;
-                    state.request_id = format!("ai-{}", state.request_counter);
-                    state.generating = true;
-                    state.streaming_text.clear();
-                }
+        "agent.tell" => {
+            // Reply from the agent. role="assistant" → append as assistant
+            // message and stop waiting. role="status" (optional) → ignored
+            // for now; future polish could render as an ephemeral status.
+            let text = event.get("text").and_then(|t| t.as_str()).unwrap_or("");
+            let role = event.get("role").and_then(|r| r.as_str()).unwrap_or("assistant");
+            if role == "assistant" && !text.is_empty() {
+                state.messages.push(Message {
+                    role: Role::Assistant,
+                    text: text.to_string(),
+                });
+                state.generating = false;
+                state.streaming_text.clear();
             }
-        }
-        "agent.context.update" => {
-            let ctx = event.get("context").and_then(|c| c.as_str()).unwrap_or("");
-            state.agent_context = ctx.to_string();
         }
         "publish.success" => {}
         "publish.error" => {}
@@ -292,27 +285,23 @@ fn actor_render(state: &State) -> ActorOutput {
 
     // --- Commands ---
 
-    // When reasoning is available, route the latest user message to agent-reason
-    if state.has_reasoning && state.generating && state.streaming_text.is_empty() && state.request_id.is_empty() {
+    // When an agent is present, route the latest user message through it.
+    // The agent's reasoning loop handles inference; we wait for agent.tell.
+    if state.has_agent && state.generating && state.streaming_text.is_empty() && state.request_id.is_empty() {
         if let Some(last) = state.messages.last() {
             if last.role == Role::User {
                 commands.push(serde_json::json!({
-                    "type": "agent.directive.send",
-                    "directive": { "instruction": last.text }
+                    "type": "agent.ask",
+                    "instruction": last.text,
                 }));
             }
         }
     }
 
-    // Emit inference.complete when generating starts (direct inference path only)
-    if state.generating && state.streaming_text.is_empty() && !state.has_reasoning {
+    // Direct inference fallback (no agent installed)
+    if state.generating && state.streaming_text.is_empty() && !state.has_agent {
         let mut chat_messages: Vec<serde_json::Value> = Vec::new();
-        // Build system prompt: base prompt + agent context if available
-        let mut sys = state.system_prompt.clone();
-        if !state.agent_context.is_empty() {
-            sys.push_str("\n\n## Context\n");
-            sys.push_str(&state.agent_context);
-        }
+        let sys = state.system_prompt.clone();
         if !sys.is_empty() {
             chat_messages.push(serde_json::json!({
                 "role": "system",
