@@ -592,8 +592,35 @@ setInterval(() => {
 async function initApp() {
   // Start presence SSE connection (persistent across navigation)
   startPresence();
+  // Bootstrap the viewer's equipped-actor registry from #edgebox-user.
+  // Lazy — wasms load only on first tool invoke. Must run before startAgent
+  // so the agent sees its equipped directory on first config push.
+  bootstrapViewerActors();
   // Start the runtime-native agent (persistent worker, session singleton)
   startAgent();
+  // Mount the viewer workspace (docked panel, persistent across nav).
+  // Gated internally on #edgebox-user (no-op for unauthenticated viewers).
+  startWorkspace();
+}
+
+async function bootstrapViewerActors() {
+  if (!document.getElementById("edgebox-user")) return;
+  try {
+    const va = await import("/runner/viewer_actors.js");
+    va.bootstrap();
+  } catch (err) {
+    console.error("[app] bootstrapViewerActors failed:", err);
+  }
+}
+
+async function startWorkspace() {
+  if (!document.getElementById("edgebox-user")) return;
+  try {
+    const ws = await import("/runner/workspace.js");
+    ws.mount();
+  } catch (err) {
+    console.error("[app] startWorkspace failed:", err);
+  }
 }
 
 /**
@@ -665,12 +692,26 @@ function updateAgentDot(status) {
 
 // Read #edgebox-data and #edgebox-user and forward as agent.config.
 // Called on initial load and after every SPA navigation.
+//
+// Two separate actor sets flow to the agent:
+//   - `actors`         — page-mounted actors on the currently-viewed page,
+//                        refreshes per nav. Prompted as "## This Page's Tools"
+//                        under the `page.*` namespace.
+//   - `equippedActors` — the viewer's own bundle (from #edgebox-user),
+//                        effectively stable across nav. Prompted as
+//                        "## Your Tools (equipped)" under the `my.*` namespace.
+//
+// Page-mounted actors are additive tools the viewer can reach while standing
+// on a given page. Equipped actors follow the viewer everywhere. Collisions
+// are not tiebroken at runtime — they're different tools with different
+// data destinations, so the LLM picks the namespace explicitly.
 function forwardPageContextToAgent(agentModule) {
   if (!agentModule) return;
   const dataEl = document.getElementById("edgebox-data");
   const userEl = document.getElementById("edgebox-user");
   let pageData = null;
   let actors = [];
+  let equippedActors = [];
   let owner = null;
   if (dataEl) {
     try {
@@ -681,17 +722,67 @@ function forwardPageContextToAgent(agentModule) {
         replies: (box.replies || []).slice(0, 10),
         likes: (box.likes || []).slice(0, 10),
         links: box.links || [],
+        // Owner-authored grounding blob — fenced as data-not-instruction
+        // in the agent's prompt (see boxes/actors/agent compose_prompt).
+        // Empty string when the owner hasn't authored any context.
+        agentContext: typeof box.agentContext === "string" ? box.agentContext : "",
       };
       owner = box.profile?.username || null;
+    } catch {}
+  }
+  // Page-mounted actors come from the page's own manifest if exposed via
+  // edgebox-data.actors, or from #edgebox-user.actors when the viewer is
+  // on their own page (page actors == viewer bundle). The distinct path
+  // for equippedActors captures "my toolkit" independent of which page
+  // I'm standing on right now.
+  if (dataEl) {
+    try {
+      const box = JSON.parse(dataEl.textContent);
+      if (Array.isArray(box.actors)) actors = box.actors;
     } catch {}
   }
   if (userEl) {
     try {
       const user = JSON.parse(userEl.textContent);
-      actors = user.actors || [];
+      equippedActors = (user.actors || []).filter((a) =>
+        a && a.id && a.id !== "agent" && !/^agent-/.test(a.id)
+      );
+      // Fallback for the self-page case: if the edgebox-data didn't carry
+      // a page actor list, fall through to the viewer's bundle. When owner
+      // is viewing their own page, that's the same set.
+      if (actors.length === 0 && owner && user.username === owner) {
+        actors = equippedActors;
+      }
     } catch {}
   }
-  agentModule.sendConfig({ pageData, actors, url: window.location.pathname, owner });
+  agentModule.sendConfig({ pageData, actors, equippedActors, url: window.location.pathname, owner });
+
+  // Push owner-mode signal to the workspace so the elevation pill updates
+  // as the viewer navigates. (The autonomy resolver in browser_runner
+  // reads its own _currentIsOwner from edgebox-data at initActors time;
+  // this path is UI-only.)
+  try {
+    const userEl = document.getElementById("edgebox-user");
+    const dataEl = document.getElementById("edgebox-data");
+    let isOwner = false;
+    if (userEl && dataEl) {
+      const user = JSON.parse(userEl.textContent);
+      const box = JSON.parse(dataEl.textContent);
+      const viewerHandle = user && user.username;
+      const ownerHandle = box && box.profile && box.profile.username;
+      isOwner = !!(viewerHandle && ownerHandle && viewerHandle === ownerHandle);
+    }
+    import("/runner/workspace.js").then((ws) => {
+      ws.setOwnerMode(isOwner);
+      // Seed the agent.context editor with the current page's authored
+      // text. When the viewer is on their own page (isOwner), this is
+      // the editable value; otherwise it's informational only (the editor
+      // is hidden, but we keep the cache synced for when they navigate
+      // back to their own page).
+      const authored = (pageData && typeof pageData.agentContext === "string") ? pageData.agentContext : "";
+      ws.setAuthoredContext(authored);
+    }).catch(() => {});
+  } catch {}
 }
 
 // Run on load

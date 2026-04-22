@@ -113,10 +113,36 @@ test("old `agent` page actor is off the dist manifest", async () => {
   assert.equal(agentEntry, undefined, "agent is worker-resident; it should not be in the dist actor list");
 });
 
-test("browser_runner treats data-actor=\"agent\" as a no-op", async () => {
+test("legacy agent-family actors are off the dist manifest", async () => {
+  // The runtime worker-resident agent subsumes agent-core (orchestration +
+  // model lifecycle), agent-reason (ReAct loop), agent-context (event
+  // capture + user notes), and feed-context (feed prefetch). Shipping them
+  // alongside would create duplicate subscribers to platform.* events.
+  const manifestPath = join(ROOT, "data", "boxes", "dist", "manifest.json");
+  const m = JSON.parse(await readFile(manifestPath, "utf8"));
+  for (const id of ["agent-core", "agent-reason", "agent-context", "feed-context"]) {
+    const entry = (m.actors || []).find((a) => a.id === id);
+    assert.equal(entry, undefined, `${id} should not be in the dist actor list (runtime agent subsumes it)`);
+  }
+});
+
+test("browser_runner treats legacy agent-family data-actor values as no-ops", async () => {
   const src = await readFile(join(ROOT, "runner", "browser_runner.js"), "utf8");
-  // The no-op path preserves backward compat for any saved layout that
-  // still references the old agent actor. Worker agent owns the brain.
+  // Single conditional covers all legacy ids; worker agent owns the brain.
   assert.match(src, /actorId === "agent"/);
+  assert.match(src, /actorId === "agent-core"/);
+  assert.match(src, /actorId === "agent-reason"/);
+  assert.match(src, /actorId === "agent-context"/);
+  assert.match(src, /actorId === "feed-context"/);
   assert.match(src, /runtime agent is worker-resident/);
+});
+
+test("DSLBox editor picker filters out legacy agent-family actors", async () => {
+  // /@{user}/edit surfaces installable actors for the picker overlay.
+  // Per-user bundles on disk may still have agent-core etc. from pre-
+  // refactor installs; filtering happens server-side before the picker
+  // sees them, matching the browser_runner no-op for mounts.
+  const src = await readFile(join(ROOT, "server", "index.js"), "utf8");
+  assert.match(src, /LEGACY_AGENT_IDS/);
+  assert.match(src, /"agent-core"[\s\S]*"agent-reason"[\s\S]*"agent-context"[\s\S]*"feed-context"/);
 });

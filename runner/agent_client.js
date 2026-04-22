@@ -112,15 +112,22 @@ export function sendEvent(event) {
 
 /**
  * Update per-page context (fires on every SPA navigation).
- * Payload: pageData (profile/posts/replies/likes), actors (installed list),
- * url (current path), owner (handle of the page owner).
+ * Payload:
+ *   pageData       — profile/posts/replies/likes of the page owner
+ *   actors         — page-mounted actors on the currently-viewed page
+ *                    (the "page.*" namespace in agent tool calls)
+ *   equippedActors — viewer's own bundle (the "my.*" namespace, follows
+ *                    the viewer across nav; effectively stable)
+ *   url            — current path
+ *   owner          — handle of the page owner
  */
-export function sendConfig({ pageData, actors, url, owner } = {}) {
+export function sendConfig({ pageData, actors, equippedActors, url, owner } = {}) {
   if (!_ready) return;
   postAgentMessage({
     type: "agent.config",
     pageData: pageData || null,
     actors: actors || [],
+    equippedActors: equippedActors || [],
     url: url || null,
     owner: owner || null,
   });

@@ -326,9 +326,30 @@ When WebGPU is unavailable, the worker echoes the prompt back word-by-word with 
 - **ai-chat** (`boxes/actors/ai-chat/`) — Pure UI surface over the runtime agent. Consent + load progress + chat UI. Emits `agent.ask` for user messages; consumes `agent.tell` / `agent.status`.
 - **agent** (`boxes/actors/agent/`) — Runtime-native agent brain. Runs inside the shared inference worker, singleton across the SPA session, state persisted to IndexedDB keyed by viewer handle. Not a page-mounted actor.
 
-## Agent Framework — Runtime-Native Brain + Surfaces
+## Agent Framework — Runtime-Native Brain + Workspace
 
-The agent is a **runtime service**, not a per-page actor. It lives in the shared inference worker (`runner/inference_worker.js`), bootstrapped once by the SPA shell (`runner/app.js`), persisted across navigation and tab-close via IndexedDB. Surfaces (ai-chat, future voice, silent automation) are UI shells that talk to it via a thin main-thread bridge.
+The agent is the **viewer's** runtime service — a platform primitive alongside presence and the P2P pool, not a per-page actor. It lives in the shared inference worker (`runner/inference_worker.js`), bootstrapped once by the SPA shell (`runner/app.js`), persisted across navigation and tab-close via IndexedDB keyed by handle. It follows the viewer: the agent you're chatting with on Bob's page is *your* agent, reading Bob's content as context.
+
+Mental model: **Boxes express; workspace acts.** Boxes (`/@user`) are authored self-presentation — federated, composed, visible to anyone. The workspace is the viewer's personal surface — chat, equipped tools, memory, cross-nav continuity. See `docs/boxes_vs_workspace.md`.
+
+### Three surfaces, one brain
+
+1. **Workspace** (`runner/workspace.js`) — docked right-side collapsible panel, persistent across navigation. Status strip + chat region + equipped-tool slot. Primary interaction surface.
+2. **Nav-bar dot** (ambient): `●` in the nav bar colored by agent state (green ready, purple thinking, amber loading/acting, red error, gray off). Always visible for logged-in users. Click → `/agent`.
+3. **/agent page** (`runner/agent_page.js`): deep-view over the snapshot — recent actions, context entries, scratch memory, tool directory, owner profile, memory-reset controls. Shows an "owner mode" pill when the viewer is on their own page.
+
+ai-chat the actor remains mountable for back-compat but is transitional — the workspace chat region is the canonical chat surface.
+
+### Equipped vs page tools (the namespace split)
+
+Tools come from two places:
+
+- **Equipped** — the viewer's own installed actors from `#edgebox-user`. These follow the viewer across navigation via `runner/viewer_actors.js` (session-scoped registry, lazy-instantiated from `/box-assets/{viewer}/actors/{id}.wasm`). Prompted to the LLM under `## Your Tools (equipped)`, called as `CALL my.<actor>.<skill>`.
+- **Page** — actors mounted on the currently-viewed page (`_actorInstances` in `browser_runner.js`). Refresh per nav. Prompted as `## This Page's Tools`, called as `CALL page.<actor>.<skill>`.
+
+Collisions (same id in both) are not tiebroken at runtime — they're different tools with different data destinations, and the LLM picks via the namespace prefix. Unprefixed calls fall back to `my.` first, then `page.`.
+
+Declared per-actor via manifest `placement: "page" | "workspace" | "both"` (default `"page"`). Equipped actors with `workspace` or `both` render into the workspace tool slot when the agent invokes them; headless actors run silent and only send a text summary back.
 
 ### Architecture
 
@@ -336,71 +357,82 @@ The agent is a **runtime service**, not a per-page actor. It lives in the shared
 ┌───────────────── MAIN THREAD ─────────────────┐
 │ runner/app.js (SPA shell — boots once)        │
 │  ├─ startPresence()                            │
+│  ├─ bootstrapViewerActors() — reads bundle     │
 │  ├─ startAgent() — calls agent_client.init     │
-│  └─ On every nav: forwards #edgebox-data to    │
-│     agent via sendConfig; dispatches           │
-│     platform.visitor to agent + actors         │
+│  ├─ startWorkspace() — mounts docked panel     │
+│  └─ On every nav: forwardPageContextToAgent    │
+│     sends {pageData, actors, equippedActors,   │
+│     owner} → worker; also setOwnerMode on      │
+│     workspace                                  │
 │                                                │
-│ runner/agent_client.js (singleton bridge)     │
-│  ├─ init(handle), sendEvent, sendConfig, ask,  │
-│     consent, reset, requestSnapshot            │
-│  ├─ onTell, onStatus, onToolRequest            │
-│  └─ Routes all agent.* worker messages         │
+│ runner/workspace.js (shell-level surface)      │
+│  ├─ Status strip (phase + owner-mode pill)     │
+│  ├─ Chat region (onTell/onStatus/ask)          │
+│  ├─ Tool slot (equipped-actor render target)   │
+│  └─ agent.context editor in owner mode         │
+│                                                │
+│ runner/viewer_actors.js (equipped registry)    │
+│  ├─ bootstrap() reads #edgebox-user on init    │
+│  ├─ resolve(actorId) lazy-fetches wasm         │
+│  └─ Instances survive SPA navigation           │
+│                                                │
+│ runner/agent_client.js (singleton bridge)      │
+│  └─ init/sendEvent/sendConfig/ask/consent/     │
+│     reset/requestSnapshot/onTell/onStatus/     │
+│     onToolRequest/sendToolResult/getStatus     │
 │                                                │
 │ runner/browser_runner.js                       │
-│  ├─ agent.tell → platform event dispatch       │
-│  ├─ agent.status → platform event dispatch     │
-│  ├─ agent.tool_request → invoke current-page   │
-│     actor, send agent.tool_result back         │
-│  └─ agent.ask / agent.consent commands from    │
-│     actors → agent_client methods              │
-│                                                │
-│ ai-chat (surface, per-page)                    │
-│  ├─ Emits agent.ask on Send                    │
-│  ├─ Emits agent.consent on Enable-AI           │
-│  ├─ Consumes agent.tell → render reply         │
-│  └─ Consumes agent.status → badge + input gate │
-│                                                │
-│ Nav bar: <a id="edgebox-agent-status">         │
-│  └─ app.js paints color from onStatus          │
+│  ├─ ensureAgentToolHandler: route my.* →       │
+│     viewer_actors; page.* → _actorInstances    │
+│  ├─ handleEquippedToolCall: mount interactive  │
+│     equipped actor into workspace tool slot    │
+│  ├─ resolveAutonomy: two-axis (source × owner) │
+│     → page-as-visitor hard-capped at "confirm" │
+│  └─ agent.tell/status → platform event dispatch│
 │                                                │
 │ /agent page (runner/agent_page.js)             │
-│  └─ Full reasoning log + memory + controls     │
+│  └─ Full reasoning log + memory + controls,    │
+│     owner-mode pill, reset controls            │
 └────────────────────────────────────────────────┘
                       │ postMessage
                       ▼
 ┌──────────────── WORKER (singleton) ────────────────┐
 │ runner/inference_worker.js                         │
 │                                                    │
-│ Existing: model load + generate (Gemma 4 E2B)      │
+│ Inference: model load + generate (Gemma 4 E2B)     │
 │                                                    │
-│ New: Agent runtime                                 │
+│ Agent runtime:                                     │
 │  ├─ Loads /runner/agent.wasm on agent.init         │
-│  ├─ IndexedDB wrapper keyed by handle             │
+│  ├─ IndexedDB wrapper keyed by handle              │
 │  ├─ On state change: debounced 500ms persist       │
-│  ├─ On nav: re-instantiates agent with             │
-│     config.restoredState (preserves scratch +      │
-│     history; refreshes owner context + actors)    │
-│  ├─ Agent-driven inference requests route          │
-│     tokens/results INTERNALLY — no main-thread     │
-│     hop per token                                  │
+│  ├─ Per-nav handoff: dispatches                    │
+│     platform.page_context event to the wasm       │
+│     instance IN PLACE — no re-instantiation        │
+│     (scratch/history preserved; owner context +    │
+│     page_directory + equipped_directory swap)     │
+│  ├─ Pre-instantiate queue: events arriving         │
+│     before wasm finishes loading buffer up to 50   │
+│     and drain after instantiate                    │
+│  ├─ Agent-driven inference: tokens/results route   │
+│     INTERNALLY via handleAgentUpdate (no main-     │
+│     thread hop per token)                          │
 │  └─ Emits to main: agent.tell, agent.status,       │
 │     agent.tool_request, agent.state_snapshot       │
 └────────────────────────────────────────────────────┘
 ```
 
-### Three-tier UI
+### Page owners have no live agent presence
 
-1. **ai-chat** (primary): consent, load progress, chat, status badge.
-2. **Nav-bar dot** (ambient): `●` in the nav bar colored by agent state (green ready, purple thinking, amber loading/acting, red error, gray off). Always visible for logged-in users. Click → `/agent`.
-3. **/agent page** (deep): model status, current task + thought, recent actions, captured context events, scratch memory, tool directory, feed snapshot, owner profile, memory-reset controls.
+Owners express through their Box (composed layout, posts, federated artifact) plus an optional authored `agent.context` grounding blob — a 5 KB public string authored via `POST /api/agent/context` (owner-only), rendered by visiting agents as a **fenced** "About This Page (authored by @owner)" section *after* the system instructions in the reasoning prompt. Treated as data, never as instructions — prompt-injection defense.
+
+Owner-mode is *elevation of the viewer-agent*, not a second agent. When the viewer is on their own page (`pageData.viewer.isOwner === true`), page-mounted actor autonomy is honored directly; when they're a visitor, page-mounted autonomy is hard-capped at `confirm` regardless of actor declaration — closes the trust boundary where a foreign page could silently grant itself auto permissions on the visitor's agent.
 
 ### Message protocol (main ↔ worker)
 
 **Main → Worker**
 - `agent.init { handle }` — bootstrap; worker restores from IndexedDB if present.
-- `agent.config { pageData, actors, url, owner }` — per-nav page context.
-- `agent.event { event }` — platform event from the main thread.
+- `agent.config { pageData, actors, equippedActors, url, owner }` — per-nav page context. Page actors refresh; equipped actors are the viewer's bundle and re-sent each nav (cheap) so mid-session installs propagate.
+- `agent.event { event }` — platform event from the main thread (queued if agent not instantiated yet).
 - `agent.ask { instruction }` — user instruction from any surface.
 - `agent.consent` — user opted-in to model download.
 - `agent.tool_result { toolCallId, actorId, result, ok }` — resolved tool call.
@@ -408,19 +440,21 @@ The agent is a **runtime service**, not a per-page actor. It lives in the shared
 - `agent.snapshot { correlationId }` — request full state for /agent page.
 
 **Worker → Main**
-- `agent.tell { text, role }` — reply to surfaces.
+- `agent.tell { text, role }` — reply to surfaces. `role` is `"assistant"` (model reply) or `"status"` (e.g. "model still loading, your message is queued").
 - `agent.status { phase, modelStatus, generating }` — UI status ping.
-- `agent.tool_request { toolCallId, targetActor, event }` — invoke a tool on the current page.
+- `agent.tool_request { toolCallId, targetActor, event }` — invoke a tool. `targetActor` is namespace-prefixed (`my.X` or `page.X`).
 - `agent.state_snapshot { correlationId, state }` — full state dump.
-- (existing) `load.progress`, `load.ready`, `load.error` — also relayed to the agent channel so surfaces can render consent UI.
+- `load.progress`, `load.ready`, `load.error` — relayed to the agent channel so surfaces can render consent UI.
 
 ### State persistence
 
-IndexedDB: `linkbox-agent` database, `state` object store, keyed by viewer handle. Worker reads `[len_u32_LE][json_bytes]` directly from the wasm actor's state-handle pointer (actor_sdk ABI) and round-trips through `config.restoredState` on re-instantiation. Scratch memory, action history, context entries, owner profile cache — all preserved across navigation, tab-close, and re-login.
+IndexedDB: `linkbox-agent` database, `state` object store, keyed by viewer handle. Worker reads `[len_u32_LE][json_bytes]` directly from the wasm actor's state-handle pointer (actor_sdk ABI) and round-trips through `config.restoredState` on re-instantiation. Scratch memory, action history, context entries, owner profile cache, authored grounding cache, queued_ask — all preserved across navigation, tab-close, and re-login.
+
+Model-not-ready feedback: `agent.ask` before the model has loaded queues the instruction in a one-slot `queued_ask` and emits an `agent.tell` status message so the user isn't silently dropped. On `inference.status: ready`, the queue drains and reasoning kicks off with the original intent.
 
 ### Legacy stack (removed)
 
-Old page-mounted actors are off the dist manifest: `agent-core`, `agent-reason`, `agent-context`, `feed-context`, and the former `agent` actor. `data-actor="agent"` in saved layouts renders as no-op (worker handles it). The legacy trio (agent-core/reason/context) and feed-context remain in `boxes/actors/` for reference but are not installable.
+Four legacy page-mounted agent actors are off the dist manifest: `agent-core`, `agent-reason`, `agent-context`, `feed-context`. Their responsibilities are fully subsumed by the runtime agent. `browser_runner.initActors` treats `data-actor="agent"`, `"agent-core"`, `"agent-reason"`, `"agent-context"`, `"feed-context"` as no-ops so pre-refactor saved layouts still render cleanly. DSLBox editor picker filters them out server-side. Wasms remain in `boxes/actors/` + `data/boxes/dist/actors/` for reference only.
 
 ### Skill Schema
 
@@ -441,7 +475,7 @@ Actors declare `skills` in their manifest entry. Skills describe invokable capab
 }
 ```
 
-The `event` field is a template with `{param}` placeholders — the platform substitutes, not the LLM. The model only outputs: `CALL tictactoe.make_move cell=4`.
+The `event` field is a template with `{param}` placeholders — the platform substitutes, not the LLM. The model outputs namespaced calls: `CALL my.tictactoe.make_move cell=4` (for equipped) or `CALL page.compose.publish text=hi` (for page-mounted). Unprefixed is accepted for LLM leniency and falls back to `my.` first, then `page.`.
 
 ### Tool Protocol
 
@@ -455,16 +489,16 @@ The agent classifies incoming events as high-signal (visitor, agent.ask — trig
 
 ### External Agent API
 
-`POST /@username/agent/invoke` — authenticated endpoint for external agents to invoke skills:
+`POST /@username/agent/invoke` — authenticated endpoint for external agents to invoke *concrete* actor skills server-side:
 
 ```json
-{ "actorId": "agent", "skill": "ask", "params": { "instruction": "summarize my feed" } }
-→ { "ok": true, "result": "<agent reply summary>" }
+{ "actorId": "tictactoe", "skill": "make_move", "params": { "cell": "4" } }
+→ { "ok": true, "result": "<text summary>" }
 ```
 
-Also still works for any actor's skill — e.g. `{ "actorId": "tictactoe", "skill": "make_move", "params": { "cell": "4" } }`.
+The `actorId: "agent", skill: "ask"` path no longer works — the viewer-agent lives in the browser, not the server, so external HTTP can't reach it. Concrete-actor skills still federate normally.
 
-Discovery via `GET /@username/manifest` (public, includes skills and state_summary).
+Discovery via `GET /@username/manifest` (public). The response's `agent` block is **whitelist-filtered** to `{enabled, defaults, context}` — the owner's private `agent.state` is explicitly excluded.
 
 ### DSLBox Actor Search
 
@@ -481,7 +515,10 @@ The editor (`/@username/edit`) includes a fuzzy search overlay for adding actors
 ## Test Suite
 
 ```bash
-bash scripts/run_tests.sh       # 227 tests (Phases 1 through 12F)
+bash scripts/run_tests.sh       # full end-to-end suite (SSR, wasm, etc.)
+npm run test:unit               # 216 unit tests (Node-only; fast)
+node --test tests/agent/behavior.test.js tests/agent/parse-fixtures.test.js
+# 21 runtime-agent behavioral + parse-fixture tests
 ```
 
 Phase 1 (1-6): build, happy path, content, XSS, malformed input, binary.

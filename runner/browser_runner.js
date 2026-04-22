@@ -171,6 +171,12 @@ export async function mountBox({ wasmUrl, inputJson, containerId }) {
 
 let _actorInstances = []; // { element, instance, actorId, consumes, autonomy, cleanup }
 
+// Is the viewer the owner of the currently-viewed page? Used by the autonomy
+// resolver's two-axis table to decide whether to trust page-mounted actors'
+// declared autonomy (owner) or hard-cap at "confirm" (visitor). Refreshed per
+// nav in initActors from pageData.viewer.isOwner.
+let _currentIsOwner = false;
+
 // --- Inference Service ---
 
 let _inferenceBridge = null; // lazy-loaded inference_bridge.js module
@@ -190,6 +196,19 @@ async function initActors(container) {
   // Install the runtime-agent tool-request handler once per session.
   // Safe to call repeatedly — internally idempotent.
   ensureAgentToolHandler();
+
+  // Refresh ownership flag for the autonomy resolver. `true` only when the
+  // viewer is the authenticated owner of the page being viewed — which is
+  // the one case where page-mounted actors' declared autonomy is honored
+  // directly instead of being capped at "confirm".
+  _currentIsOwner = false;
+  try {
+    const dataEl = document.getElementById("edgebox-data");
+    if (dataEl) {
+      const pageData = JSON.parse(dataEl.textContent);
+      _currentIsOwner = !!(pageData && pageData.viewer && pageData.viewer.isOwner);
+    }
+  } catch {}
 
   const mounts = container.querySelectorAll("[data-actor]");
   const deferredCommands = []; // Commands deferred until all actors loaded
@@ -216,11 +235,15 @@ async function initActors(container) {
     }
 
     // The runtime agent lives in the shared worker (see agent_client.js).
-    // If an old layout still references data-actor="agent", render empty
-    // and skip — the worker agent is already doing the real work.
-    if (actorId === "agent") {
+    // If an old layout still references any of the legacy agent-family
+    // actors (`agent`, `agent-core`, `agent-reason`, `agent-context`,
+    // `feed-context`), render empty and skip — the worker agent has
+    // subsumed all of their responsibilities. Per-user bundles installed
+    // from pre-refactor dist manifests still contain the wasms; this path
+    // keeps them silent without a server-side sweep.
+    if (actorId === "agent" || actorId === "agent-core" || actorId === "agent-reason" || actorId === "agent-context" || actorId === "feed-context") {
       el.innerHTML = "";
-      console.info('[edgebox] skipping data-actor="agent" mount — runtime agent is worker-resident now');
+      console.info(`[edgebox] skipping data-actor="${actorId}" mount — runtime agent is worker-resident now`);
       continue;
     }
 
@@ -377,29 +400,75 @@ async function initActors(container) {
 
 /**
  * Resolve autonomy grant for a command type.
- * Checks actor-specific autonomy, supports wildcard matching.
- * Falls back to "auto" for backward compatibility.
+ *
+ * Two axes:
+ *   - `source` — "equipped" (viewer's own toolkit) or "page" (mounted
+ *     on the currently-viewed page). Defaults to "page" when omitted,
+ *     preserving pre-refactor behavior for legacy call sites.
+ *   - `isOwner` — whether the viewer is the owner of the current page.
+ *
+ * Rules:
+ *   - Equipped commands honor the viewer's own manifest autonomy (their
+ *     own tools, their own choice). Default: "auto".
+ *   - Page commands as owner honor the actor-declared autonomy (your
+ *     own page, your rules).
+ *   - Page commands as visitor are HARD-CAPPED at "confirm" regardless
+ *     of what the page's actor declares. This closes a trust boundary:
+ *     a foreign page cannot silently grant itself auto permissions on
+ *     the visitor's agent. "never" still overrides to block entirely.
+ *
+ * Called from two places:
+ *   - processCommands (per-actor autonomy, per-command dispatch)
+ *   - equipped tool invocation bridge (handleEquippedToolCall)
+ *
+ * Legacy callers (resolveAutonomy(cmdType, autonomy)) continue to work
+ * by defaulting source="page" and isOwner=true, which yields the
+ * pre-refactor honor-manifest behavior.
  */
-function resolveAutonomy(cmdType, autonomy) {
-  if (!autonomy || typeof autonomy !== "object") return "auto";
-  // Direct match
+function resolveAutonomy(cmdType, autonomy, { source = "page", isOwner = true } = {}) {
+  const declared = matchAutonomy(cmdType, autonomy);
+  if (source === "equipped") {
+    return declared || "auto";
+  }
+  // source === "page"
+  if (isOwner) {
+    return declared || "auto";
+  }
+  // Visitor on a page: "never" is respected (the actor opting itself out
+  // entirely is fine), "confirm" stays "confirm", anything else — including
+  // "auto" or absent — gets capped at "confirm".
+  if (declared === "never") return "never";
+  return "confirm";
+}
+
+function matchAutonomy(cmdType, autonomy) {
+  if (!autonomy || typeof autonomy !== "object") return null;
   if (autonomy[cmdType]) return autonomy[cmdType];
-  // Wildcard match: "peer.*" matches "peer.connect"
   for (const [key, value] of Object.entries(autonomy)) {
     if (key.endsWith(".*") && cmdType.startsWith(key.slice(0, -1))) return value;
   }
-  return "auto";
+  return null;
 }
 
-function processCommands(commands, actorInstance, actorEl, autonomy) {
+// source: "page" (default — actor mounted on current page) or "equipped"
+// (viewer's own toolkit, invoked via my.* namespace). Affects whether the
+// two-axis autonomy table trusts the actor's declared autonomy.
+function processCommands(commands, actorInstance, actorEl, autonomy, source = "page") {
   if (!commands || !Array.isArray(commands)) return;
   for (const cmd of commands) {
-    const grant = resolveAutonomy(cmd.type, autonomy);
+    const grant = resolveAutonomy(cmd.type, autonomy, { source, isOwner: _currentIsOwner });
     if (grant === "never") continue;
     if (grant === "confirm") {
-      // Show inline confirmation prompt
+      // Show inline confirmation prompt. If the actor has no DOM element
+      // (e.g. equipped actor running headless in the workspace-less path),
+      // fall back to a body-appended prompt; if the command is aborted,
+      // the actor still hears command.denied so its state transitions.
       const confirmEl = document.createElement("div");
-      confirmEl.style.cssText = "padding:0.5rem;margin:0.25rem 0;background:#fef3c7;border:1px solid #f59e0b;border-radius:4px;font-size:0.85rem;font-family:system-ui,sans-serif;display:flex;align-items:center;gap:0.5rem";
+      if (!actorEl) {
+        confirmEl.style.cssText = "position:fixed;bottom:1rem;right:1rem;padding:0.5rem;background:#fef3c7;border:1px solid #f59e0b;border-radius:4px;font-size:0.85rem;font-family:system-ui,sans-serif;display:flex;align-items:center;gap:0.5rem;z-index:9800;box-shadow:0 4px 12px rgba(0,0,0,0.08)";
+      } else {
+        confirmEl.style.cssText = "padding:0.5rem;margin:0.25rem 0;background:#fef3c7;border:1px solid #f59e0b;border-radius:4px;font-size:0.85rem;font-family:system-ui,sans-serif;display:flex;align-items:center;gap:0.5rem";
+      }
       confirmEl.innerHTML = `<span style="flex:1">${cmd.type} requested</span><button style="padding:0.2rem 0.6rem;background:#059669;color:#fff;border:none;border-radius:3px;cursor:pointer;font-size:0.8rem">Allow</button><button style="padding:0.2rem 0.6rem;background:#dc2626;color:#fff;border:none;border-radius:3px;cursor:pointer;font-size:0.8rem">Deny</button>`;
       const [allowBtn, denyBtn] = confirmEl.querySelectorAll("button");
       allowBtn.onclick = () => { confirmEl.remove(); executeCommand(cmd, actorInstance, actorEl); };
@@ -407,10 +476,14 @@ function processCommands(commands, actorInstance, actorEl, autonomy) {
         confirmEl.remove();
         try {
           const result = actorInstance.update(JSON.stringify({ type: "command.denied", command: cmd.type }));
-          actorEl.innerHTML = result.html;
+          if (actorEl) actorEl.innerHTML = result.html;
         } catch {}
       };
-      actorEl.insertAdjacentElement("afterend", confirmEl);
+      if (actorEl) {
+        actorEl.insertAdjacentElement("afterend", confirmEl);
+      } else {
+        document.body.appendChild(confirmEl);
+      }
       continue;
     }
     executeCommand(cmd, actorInstance, actorEl);
@@ -432,7 +505,10 @@ function executeCommand(cmd, actorInstance, actorEl) {
         if (_activeAudio) _activeAudio.pause();
         break;
       case "matter.publish":
-        if (cmd.matter && actorInstance && actorEl) {
+        // actorEl is null for equipped actors invoked without a workspace
+        // surface (headless path) — the POST still runs, publish.success
+        // still updates the instance's state, we just skip DOM repaint.
+        if (cmd.matter && actorInstance) {
           fetch("/api/matter", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
@@ -442,7 +518,7 @@ function executeCommand(cmd, actorInstance, actorEl) {
             .then((data) => {
               if (data.ok) {
                 const result = actorInstance.update(JSON.stringify({ type: "publish.success" }));
-                actorEl.innerHTML = result.html;
+                if (actorEl) actorEl.innerHTML = result.html;
                 // Dispatch platform.matter event to all consuming actors
                 const matterEvent = { type: "platform.matter", matter: cmd.matter };
                 dispatchPlatformEvent(matterEvent);
@@ -450,12 +526,12 @@ function executeCommand(cmd, actorInstance, actorEl) {
                 import("/runner/agent_client.js").then((agent) => agent.sendEvent(matterEvent)).catch(() => {});
               } else {
                 const result = actorInstance.update(JSON.stringify({ type: "publish.error", error: data.error || "Failed" }));
-                actorEl.innerHTML = result.html;
+                if (actorEl) actorEl.innerHTML = result.html;
               }
             })
             .catch((e) => {
               const result = actorInstance.update(JSON.stringify({ type: "publish.error", error: e.message }));
-              actorEl.innerHTML = result.html;
+              if (actorEl) actorEl.innerHTML = result.html;
             });
         }
         break;
@@ -857,6 +933,85 @@ function dispatchPlatformEvent(event) {
   }
 }
 
+// --- Equipped-actor tool invocation ----------------------------------------
+//
+// When the agent emits `CALL my.<actor>.<skill>`, the request comes through
+// the worker → main-thread bridge and lands here. We resolve the actor
+// against the viewer's equipped registry (viewer_actors.js), run update(),
+// and — depending on the actor's declared `placement` — either surface
+// the rendered HTML in the workspace tool slot (for interactive actors
+// like tictactoe) or run headless and send only the text summary back
+// (for action tools like compose.publish).
+async function handleEquippedToolCall(agent, toolCallId, actorId, event) {
+  let va;
+  try {
+    va = await import("/runner/viewer_actors.js");
+  } catch {
+    agent.sendToolResult({ toolCallId, actorId, result: "Equipped registry unavailable", ok: false });
+    return;
+  }
+  if (!va.has(actorId)) {
+    agent.sendToolResult({ toolCallId, actorId, result: `You don't have ${actorId} equipped`, ok: false });
+    return;
+  }
+  const instance = await va.resolve(actorId);
+  if (!instance) {
+    agent.sendToolResult({ toolCallId, actorId, result: `Failed to load equipped actor ${actorId}`, ok: false });
+    return;
+  }
+  try {
+    const r = instance.update(JSON.stringify(event || {}));
+    const placement = va.placementOf(actorId);
+    if (placement === "workspace" || placement === "both") {
+      // Render into the workspace tool slot. If slot is already showing
+      // this actor, just repaint; otherwise mount fresh with event wiring
+      // back to the same instance.
+      try {
+        const ws = await import("/runner/workspace.js");
+        const meta = va.getMetadata(actorId);
+        const title = (meta && meta.name) || actorId;
+        if (ws.getActiveToolId() === actorId) {
+          ws.repaintTool(actorId, r.html);
+        } else {
+          ws.mountTool({
+            actorId,
+            title,
+            html: r.html,
+            onEvent: (evt) => {
+              // User-generated events within the tool slot (clicks, inputs)
+              // run against the same equipped ActorInstance. Return the new
+              // HTML so workspace can repaint inline.
+              try {
+                const rr = instance.update(JSON.stringify(evt));
+                // Equipped source — viewer's own actor, honor declared
+                // autonomy with "auto" default.
+                const meta2 = va.getMetadata(actorId);
+                processCommands(rr.commands, instance, null, meta2 ? meta2.autonomy : null, "equipped");
+                return { html: rr.html };
+              } catch (err) {
+                console.warn("[equipped tool] event dispatch failed:", err);
+                return { html: null };
+              }
+            },
+          });
+        }
+      } catch (err) {
+        console.warn("[equipped tool] workspace mount failed, degrading to headless:", err);
+      }
+    }
+    // Command side-effects (matter.publish etc) still fire for headless
+    // actors — we just don't surface their UI. Pass null element since
+    // there's nothing on the page for them. source="equipped" so the
+    // autonomy resolver trusts the viewer's own manifest declarations.
+    const meta = va.getMetadata(actorId);
+    processCommands(r.commands, instance, null, meta ? meta.autonomy : null, "equipped");
+    const summary = extractTextSummary(r.html, 200);
+    agent.sendToolResult({ toolCallId, actorId, result: summary, ok: true });
+  } catch (e) {
+    agent.sendToolResult({ toolCallId, actorId, result: e.message || "Actor error", ok: false });
+  }
+}
+
 // --- Runtime agent main-thread bridges --------------------------------------
 //
 // Three pieces of plumbing between main thread and the worker-resident agent:
@@ -878,9 +1033,30 @@ async function ensureAgentToolHandler() {
     agent.onToolRequest(async (req) => {
       const { toolCallId, targetActor, event } = req || {};
       if (!toolCallId) return;
-      const target = _actorInstances.find((e) => e.actorId === targetActor);
+
+      // targetActor is namespace-prefixed: `my.<id>` → viewer's equipped
+      // registry (follows them across nav); `page.<id>` → current page's
+      // mounted actors. Unknown prefix falls through to the legacy path
+      // (bare id against _actorInstances) for backward compat with older
+      // agent wasms that haven't been rebuilt yet.
+      let namespace = null;
+      let actorId = targetActor || "";
+      if (actorId.startsWith("my.")) { namespace = "my"; actorId = actorId.slice(3); }
+      else if (actorId.startsWith("page.")) { namespace = "page"; actorId = actorId.slice(5); }
+
+      if (namespace === "my") {
+        await handleEquippedToolCall(agent, toolCallId, actorId, event);
+        return;
+      }
+
+      // page.* (or legacy unprefixed) — resolve against currently-mounted
+      // actors on the visible page.
+      const target = _actorInstances.find((e) => e.actorId === actorId);
       if (!target) {
-        agent.sendToolResult({ toolCallId, actorId: targetActor, result: "Actor not found on this page", ok: false });
+        const msg = namespace === "page"
+          ? `Actor not mounted on this page: ${actorId}`
+          : `Actor not found: ${actorId}`;
+        agent.sendToolResult({ toolCallId, actorId, result: msg, ok: false });
         return;
       }
       try {
@@ -888,9 +1064,9 @@ async function ensureAgentToolHandler() {
         target.element.innerHTML = r.html;
         processCommands(r.commands, target.instance, target.element, target.autonomy);
         const summary = extractTextSummary(r.html, 200);
-        agent.sendToolResult({ toolCallId, actorId: targetActor, result: summary, ok: true });
+        agent.sendToolResult({ toolCallId, actorId, result: summary, ok: true });
       } catch (e) {
-        agent.sendToolResult({ toolCallId, actorId: targetActor, result: e.message || "Actor error", ok: false });
+        agent.sendToolResult({ toolCallId, actorId, result: e.message || "Actor error", ok: false });
       }
     });
     // Tell from the agent → dispatch as platform event so ai-chat (and any

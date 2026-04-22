@@ -58,6 +58,30 @@ let _agentPersistTimer = null;
 let _agentDrivenRequests = new Set(); // requestIds whose results route back into the agent
 let _agentWasmBytes = null; // cached per worker lifetime
 
+// Cold-start queue: events/asks that arrive before the agent wasm finishes
+// loading. Drained synchronously after instantiateAgent resolves. Without
+// this, the first platform.visitor after SPA bootstrap silently disappears
+// because handleAgentUpdate early-returns on !_agentInstance.
+const AGENT_PREBOOT_MAX = 50;
+let _agentPrebootQueue = [];
+function enqueuePreboot(entry) {
+  _agentPrebootQueue.push(entry);
+  if (_agentPrebootQueue.length > AGENT_PREBOOT_MAX) {
+    const dropped = _agentPrebootQueue.shift();
+    console.warn("[agent] preboot queue overflow — dropped", dropped && dropped.type);
+  }
+}
+function drainPreboot() {
+  if (_agentPrebootQueue.length === 0) return;
+  const q = _agentPrebootQueue;
+  _agentPrebootQueue = [];
+  for (const entry of q) {
+    try { handleAgentUpdate(entry); } catch (err) {
+      console.error("[agent] preboot drain failed:", entry && entry.type, err);
+    }
+  }
+}
+
 self.onmessage = async (e) => {
   const msg = e.data;
   if (!msg || !msg.type) return;
@@ -97,23 +121,32 @@ self.onmessage = async (e) => {
       await handleAgentConfig(msg);
       break;
     case "agent.event":
-      handleAgentUpdate(msg.event);
+      if (_agentInstance) handleAgentUpdate(msg.event);
+      else if (msg.event) enqueuePreboot(msg.event);
       break;
-    case "agent.ask":
-      handleAgentUpdate({ type: "agent.ask", instruction: msg.instruction || "" });
+    case "agent.ask": {
+      const evt = { type: "agent.ask", instruction: msg.instruction || "" };
+      if (_agentInstance) handleAgentUpdate(evt);
+      else enqueuePreboot(evt);
       break;
-    case "agent.tool_result":
-      handleAgentUpdate({
+    }
+    case "agent.tool_result": {
+      const evt = {
         type: "agent.tool.result",
         toolCallId: msg.toolCallId,
         actorId: msg.actorId,
         result: msg.result,
         ok: msg.ok,
-      });
+      };
+      if (_agentInstance) handleAgentUpdate(evt);
+      else enqueuePreboot(evt);
       break;
+    }
     case "agent.consent":
       if (_agentInstance) {
         handleAgentUpdate({ type: "click", target: "consent" });
+      } else {
+        enqueuePreboot({ type: "click", target: "consent" });
       }
       break;
     case "agent.reset":
@@ -379,6 +412,7 @@ async function handleAgentConfig(msg) {
   _agentLastConfig = {
     pageData: msg.pageData || null,
     actors: msg.actors || [],
+    equippedActors: msg.equippedActors || [],
     url: msg.url || null,
     owner: msg.owner || null,
   };
@@ -390,13 +424,15 @@ async function handleAgentConfig(msg) {
   }
   // Mutate in place via an event the agent consumes. The wasm instance
   // lives for the entire SPA session — no serialize/re-instantiate churn,
-  // no race windows. Everything except owner_* + actor_directory is
-  // preserved intact.
+  // no race windows. Everything except owner_* + page_directory is
+  // preserved intact. equipped_directory refreshes too (cheap; handles
+  // the case where the viewer installed a new actor mid-session).
   handleAgentUpdate({
     type: "platform.page_context",
     username: _agentHandle || "",
     pageOwner: msg.owner || "",
     actors: msg.actors || [],
+    equippedActors: msg.equippedActors || [],
     pageData: msg.pageData || {},
   });
 }
@@ -558,6 +594,9 @@ async function instantiateAgent({ restoredState }) {
   if (old) {
     try { old.destroy(); } catch {}
   }
+  // Flush any events that arrived before the wasm finished loading.
+  // Safe to call unconditionally — no-op when the queue is empty.
+  drainPreboot();
 }
 
 function buildAgentConfig(restoredState) {
@@ -567,6 +606,7 @@ function buildAgentConfig(restoredState) {
     username: _agentHandle || "",
     pageOwner: owner,
     actors: last.actors || [],
+    equippedActors: last.equippedActors || [],
     pageData: last.pageData || {},
   };
   if (restoredState) cfg.restoredState = restoredState;

@@ -58,12 +58,20 @@ function renderState(state, status) {
   const sb = statusBadge(status || { modelStatus: state.model_status, phase: state.phase, generating: state.generating });
 
   // --- Header ---
+  // Owner-mode pill shows when the viewer is the owner of the page the
+  // agent's state last reflected. Communicates the elevated-autonomy
+  // posture (page-mounted actors trust their declared autonomy instead
+  // of being capped at confirm — see browser_runner.resolveAutonomy).
+  const ownerPill = state.is_owner
+    ? `<span style="padding:0.15rem 0.5rem;border-radius:999px;background:rgba(22,163,74,0.1);color:#16a34a;font-size:0.7rem;font-weight:600;text-transform:uppercase;letter-spacing:0.04em;margin-right:0.5rem">owner mode</span>`
+    : "";
   let html = `<header style="display:flex;align-items:center;gap:0.75rem;padding:1rem 1.25rem;background:#fff;border:1px solid #e5e7eb;border-radius:8px">
     <span style="font-size:1.5rem;color:${sb.color}">&#x25CF;</span>
     <div style="flex:1">
       <div style="font-size:1.1rem;font-weight:600;color:#1f2937">Agent · ${esc(sb.label)}</div>
       <div style="font-size:0.8rem;color:#6b7280">@${esc(state.page_owner || state.username || "")} · model ${esc(state.model_status || "off")}</div>
-    </div>`;
+    </div>
+    ${ownerPill}`;
 
   if (state.model_status === "off") {
     html += `<button id="agent-consent-btn" style="padding:0.4rem 1rem;border:none;border-radius:6px;background:#2563eb;color:#fff;font-size:0.85rem;cursor:pointer">Enable AI</button>`;

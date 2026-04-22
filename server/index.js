@@ -44,6 +44,8 @@ const STATIC_FILES = {
   "/runner/inference_bridge.js": { path: join(ROOT_DIR, "runner", "inference_bridge.js"), type: "text/javascript" },
   "/runner/agent_client.js": { path: join(ROOT_DIR, "runner", "agent_client.js"), type: "text/javascript" },
   "/runner/agent_page.js": { path: join(ROOT_DIR, "runner", "agent_page.js"), type: "text/javascript" },
+  "/runner/workspace.js": { path: join(ROOT_DIR, "runner", "workspace.js"), type: "text/javascript" },
+  "/runner/viewer_actors.js": { path: join(ROOT_DIR, "runner", "viewer_actors.js"), type: "text/javascript" },
   // Runtime agent wasm — served directly (not via marketplace) so the worker
   // can fetch it regardless of marketplace registration.
   "/runner/agent.wasm": { path: join(ROOT_DIR, "data", "boxes", "dist", "actors", "agent.wasm"), type: "application/wasm" },
@@ -438,6 +440,11 @@ async function getUserData(session) {
         autonomy: a.autonomy || {},
         requires: a.requires || {},
         renderMode: a.renderMode || "standard",
+        // placement: "page" | "workspace" | "both" — see docs/boxes_vs_workspace.md
+        // Tells the runtime whether an equipped invocation should surface
+        // the actor's HTML in the viewer's workspace tool slot, or run
+        // headless with only a text summary flowing back to the agent.
+        placement: a.placement || "page",
         skills: a.skills || [],
         state_summary: a.state_summary || "",
       })),
@@ -647,6 +654,19 @@ async function handleProfile(req, res, username, session) {
     return;
   }
 
+  // Pull the page owner's authored agent.context (public, capped at 5 KB
+  // by POST /api/agent/context). Visiting viewers' agents consume this as
+  // a fenced "About This Page (authored by owner)" section in their
+  // reasoning prompt. Absent or empty → skipped entirely. No manifest
+  // cross-fetch needed for the owner's own view — this is cheap disk read.
+  let ownerAgentContext = "";
+  try {
+    const ownerManifest = await getUserManifest(username);
+    if (ownerManifest && ownerManifest.agent && typeof ownerManifest.agent.context === "string") {
+      ownerAgentContext = ownerManifest.agent.context;
+    }
+  } catch {}
+
   const inputJson = JSON.stringify({
     _version: "1",
     profile: {
@@ -666,6 +686,7 @@ async function handleProfile(req, res, username, session) {
     likes: profile.likes || [],
     links: profile.links,
     viewer: { isOwner: session?.handle === username },
+    agentContext: ownerAgentContext,
   });
 
   let outputStr;
@@ -824,10 +845,16 @@ async function handleEditor(req, res, username, session) {
     return;
   }
 
-  // Include installed actors for the actor picker
+  // Include installed actors for the actor picker.
+  // Legacy agent-family actors (agent-core, agent-reason, agent-context,
+  // feed-context, plus the pre-runtime `agent` actor) are filtered out:
+  // the runtime worker-resident agent has subsumed all their functions,
+  // and mounting them produces console noise + is a no-op in browser_runner.
   const manifest = await getUserManifest(username);
+  const LEGACY_AGENT_IDS = new Set(["agent", "agent-core", "agent-reason", "agent-context", "feed-context"]);
   const installedActors = (manifest.actors || [])
     .filter((a) => (a.visibility || "public") !== "private")
+    .filter((a) => !LEGACY_AGENT_IDS.has(a.id))
     .map((a) => ({
       id: a.id,
       name: a.name || a.id,
@@ -2135,6 +2162,54 @@ const server = createServer(async (req, res) => {
       return;
     }
 
+    // Agent-authored grounding (public, owner-written).
+    //
+    // Written by the page owner in workspace/owner-mode; visible to other
+    // users' agents via GET /@owner/manifest. Consumed by visiting agents
+    // as a fenced "About This Page (authored by owner)" section in their
+    // reasoning prompt — treated as information about the owner, NOT as
+    // instructions to the visitor's agent (prompt-injection defense lives
+    // in boxes/actors/agent compose_prompt).
+    //
+    // Hard-capped at 5KB (~1200 tokens) so a single page can't blow the
+    // visiting agent's context budget. Writes are owner-only (session.handle
+    // writes only their own manifest — no path param, no cross-user writes).
+    if (url === "/api/agent/context" && req.method === "POST") {
+      if (!session) {
+        setHeaders(res, 401, "application/json");
+        res.end(JSON.stringify({ ok: false, error: "Not authenticated" }));
+        return;
+      }
+      const body = await readBody(req);
+      let data;
+      try { data = JSON.parse(body); } catch {
+        setHeaders(res, 400, "application/json");
+        res.end(JSON.stringify({ ok: false, error: "Invalid JSON" }));
+        return;
+      }
+      const context = typeof data.context === "string" ? data.context : "";
+      // 5 KB hard cap. UTF-8 byte length, not char length — matters for
+      // emoji / non-ASCII grounding. Reject on overflow, no truncation.
+      const bytes = Buffer.byteLength(context, "utf8");
+      if (bytes > 5120) {
+        setHeaders(res, 413, "application/json");
+        res.end(JSON.stringify({ ok: false, error: "context exceeds 5 KB" }));
+        return;
+      }
+      const manifest = await getUserManifest(session.handle);
+      if (!manifest.agent) manifest.agent = { enabled: false, state: {}, defaults: { autonomy: {} } };
+      if (context.length === 0) {
+        delete manifest.agent.context;
+      } else {
+        manifest.agent.context = context;
+      }
+      const manifestPath = join(ROOT_DIR, "data", "boxes", session.handle, "manifest.json");
+      await writeFile(manifestPath, JSON.stringify(manifest, null, 2), "utf-8");
+      setHeaders(res, 200, "application/json");
+      res.end(JSON.stringify({ ok: true }));
+      return;
+    }
+
     // Agent state sync
     if (url === "/api/agent/state" && req.method === "POST") {
       if (!session) {
@@ -2709,10 +2784,22 @@ const server = createServer(async (req, res) => {
           if ((a.tags || []).includes("audio") || (a.tags || []).includes("music")) { if (!matterTypes.includes("music")) matterTypes.push("music"); }
         }
 
+        // Public agent block: whitelist only the fields that are safe to
+        // expose to other users' agents. `state` is the owner's private
+        // scratch/memory blob (written via POST /api/agent/state) and must
+        // NOT leak through the public manifest endpoint.
+        const agentPublic = (() => {
+          const a = manifest.agent || {};
+          const out = { enabled: a.enabled === true };
+          if (a.defaults && typeof a.defaults === "object") out.defaults = a.defaults;
+          if (typeof a.context === "string" && a.context.length > 0) out.context = a.context;
+          return out;
+        })();
+
         setHeaders(res, 200, "application/json");
         res.end(JSON.stringify({
           username,
-          agent: manifest.agent || { enabled: false, state: {} },
+          agent: agentPublic,
           capabilities: {
             matterTypes,
             emits: Array.from(allEmits),

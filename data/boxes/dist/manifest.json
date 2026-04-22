@@ -21,6 +21,7 @@
       "emits": ["peer.connect", "peer.send", "peer.disconnect", "matter.publish"],
       "consumes": ["peer.message", "peer.connected", "peer.disconnected"],
       "renderMode": "standard",
+      "placement": "both",
       "visibility": "public",
       "skills": [
         {
@@ -93,6 +94,7 @@
       "emits": ["matter.publish"],
       "consumes": [],
       "renderMode": "standard",
+      "placement": "both",
       "visibility": "public",
       "skills": [
         {
@@ -161,6 +163,7 @@
       "autonomy": { "agent.ask": "auto", "agent.consent": "auto", "matter.publish": "confirm" },
       "requires": { "services": ["inference"] },
       "renderMode": "dual",
+      "placement": "page",
       "visibility": "public",
       "skills": [
         {
@@ -172,103 +175,6 @@
         }
       ],
       "state_summary": "conversation messages, generating status, model ready"
-    },
-    {
-      "id": "agent-core",
-      "wasm": "actors/agent-core.wasm",
-      "name": "Agent (legacy)",
-      "description": "DEPRECATED — superseded by the `agent` actor. Old orchestration layer that paired with agent-reason, agent-context, and feed-context. Kept installable for compatibility; prefer `agent` instead.",
-      "tags": ["agent", "orchestration", "deprecated"],
-      "deprecated": true,
-      "size": 120417,
-      "author": "dist",
-      "class": "agent-surface",
-      "emits": ["inference.load", "actor.invoke"],
-      "consumes": ["platform.*", "inference.status", "agent.tool.result"],
-      "autonomy": { "inference.load": "auto", "actor.invoke": "auto" },
-      "requires": {},
-      "renderMode": "dual",
-      "visibility": "public",
-      "skills": [],
-      "state_summary": "model status, event routing subscriptions, route count"
-    },
-    {
-      "id": "agent-context",
-      "wasm": "actors/agent-context.wasm",
-      "name": "Context (legacy)",
-      "description": "DEPRECATED — superseded by the `agent` actor (which owns its own context capture). Kept installable for compatibility.",
-      "tags": ["agent", "context", "deprecated"],
-      "deprecated": true,
-      "size": 87418,
-      "author": "dist",
-      "class": "agent-surface",
-      "emits": ["agent.context.update"],
-      "consumes": ["platform.*", "agent.directive"],
-      "autonomy": { "agent.context.update": "auto" },
-      "requires": {},
-      "renderMode": "dual",
-      "visibility": "public",
-      "skills": [
-        {
-          "name": "set_context",
-          "description": "Set the user context text for AI enrichment",
-          "params": { "text": "context text to set" },
-          "event": { "type": "input", "field": "user-context", "value": "{text}" },
-          "returns": "Context updated, broadcast to consumers"
-        },
-        {
-          "name": "clear",
-          "description": "Clear all captured context and events",
-          "event": { "type": "click", "target": "clear" },
-          "returns": "All context cleared"
-        }
-      ],
-      "state_summary": "captured events, user-provided context text, entry count"
-    },
-    {
-      "id": "feed-context",
-      "wasm": "actors/feed-context.wasm",
-      "name": "Feed Context (legacy)",
-      "description": "DEPRECATED — superseded by the `agent` actor (which consumes platform.feed directly). Kept installable for compatibility.",
-      "tags": ["social", "context", "agent", "deprecated"],
-      "deprecated": true,
-      "size": 79413,
-      "author": "dist",
-      "class": "micro-actor",
-      "emits": [],
-      "consumes": ["platform.feed"],
-      "renderMode": "standard",
-      "visibility": "public",
-      "autonomy": {},
-      "skills": [
-        {
-          "name": "get_feed",
-          "description": "Get recent posts from your social feed for theme analysis",
-          "params": {},
-          "event": { "type": "get_feed" },
-          "returns": "Recent post summaries from your feed"
-        }
-      ],
-      "state_summary": "cached feed posts, load status"
-    },
-    {
-      "id": "agent-reason",
-      "wasm": "actors/agent-reason.wasm",
-      "name": "Reasoning (legacy)",
-      "description": "DEPRECATED — superseded by the `agent` actor (unified brain with reasoning, context, feed, and model lifecycle). Kept installable for compatibility; has a known echo-loop bug on self-emitted directives that is fixed in `agent`.",
-      "tags": ["agent", "reasoning", "deprecated"],
-      "deprecated": true,
-      "size": 152231,
-      "author": "dist",
-      "class": "agent-surface",
-      "emits": ["inference.complete", "actor.invoke", "agent.directive.send"],
-      "consumes": ["agent.heartbeat", "inference.token", "inference.result", "inference.error", "inference.status", "agent.tool.result", "agent.directive"],
-      "autonomy": { "inference.*": "auto", "actor.invoke": "auto", "agent.directive.send": "auto" },
-      "requires": { "services": ["inference"] },
-      "renderMode": "dual",
-      "visibility": "public",
-      "skills": [],
-      "state_summary": "reasoning phase, current task, action history, scratch memory"
     }
   ]
 }
