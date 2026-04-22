@@ -581,9 +581,18 @@ window.__linkbox.getCatalog = function() {
 };
 
 // --- Platform Tick ---
-
+//
+// Heartbeat tick for cooldown tracking. Dispatched to page-mounted actors
+// (the old audio-player, tictactoe, etc. use it for time-based transitions)
+// AND to the runtime agent, which increments state.current_tick on each
+// tick to gate the ReAct heartbeat (COOLDOWN_TICKS before another auto-
+// trigger on platform.visitor / catalog events). Without forwarding, the
+// first visitor after SPA boot triggers reasoning, then no visitor ever
+// does again because current_tick stays at 0.
 setInterval(() => {
-  dispatchToActors({ type: "platform.tick", timestamp: Date.now() });
+  const tick = { type: "platform.tick", timestamp: Date.now() };
+  dispatchToActors(tick);
+  import("/runner/agent_client.js").then((agent) => agent.sendEvent(tick)).catch(() => {});
 }, 60000);
 
 /**

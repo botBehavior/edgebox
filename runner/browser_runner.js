@@ -161,9 +161,18 @@ export async function mountBox({ wasmUrl, inputJson, containerId }) {
   await initActors(container);
 
   // Pre-fetch social feed and dispatch to subscribing actors (e.g. feed-context)
+  // AND forward to the runtime agent so its compose_prompt sees state.feed_loaded
+  // and state.feed_posts populated. Without this, asking the agent "tell me
+  // about my feed" surfaces "I do not have access to your social feed" because
+  // the prompt still reports `Social feed: 0 recent posts`.
   fetch("/api/feed")
     .then((r) => r.json())
-    .then((data) => { if (data.posts) dispatchPlatformEvent({ type: "platform.feed", posts: data.posts }); })
+    .then((data) => {
+      if (!data.posts) return;
+      const evt = { type: "platform.feed", posts: data.posts };
+      dispatchPlatformEvent(evt);
+      import("/runner/agent_client.js").then((agent) => agent.sendEvent(evt)).catch(() => {});
+    })
     .catch(() => {});
 }
 
