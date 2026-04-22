@@ -126,14 +126,14 @@ button:focus-visible,a:focus-visible,input:focus-visible,textarea:focus-visible{
 
 /* Identity composite — banner+avatar+name+bio+counts+pinned post. */
 .lb-identity{display:flex;flex-direction:column;min-height:0;border:1px solid var(--lb-border,#e5e7eb);border-radius:var(--lb-radius,8px);background:var(--lb-bg,#fff);overflow:hidden}
-.lb-identity-banner{aspect-ratio:3/1;background:linear-gradient(135deg,#667eea,#764ba2);flex-shrink:0;overflow:hidden}
+.lb-identity-banner{aspect-ratio:3/1;min-height:90px;max-height:40%;background:linear-gradient(135deg,#667eea,#764ba2);flex-shrink:0;overflow:hidden}
 .lb-identity-banner img{width:100%;height:100%;object-fit:cover;display:block}
-.lb-identity-body{padding:0 1rem 1rem 1rem;display:flex;flex-direction:column;gap:0.25rem;flex:1 1 auto;min-height:0;overflow-y:auto}
-.lb-identity-avatar{width:72px;height:72px;border-radius:50%;border:3px solid var(--lb-bg,#fff);margin-top:-36px;object-fit:cover;background:var(--lb-bg-muted,#fafafa);align-self:flex-start;flex-shrink:0}
-.lb-identity-name{font-size:1.25rem;font-weight:600;margin:0.25rem 0 0 0;color:var(--lb-text,#1f2937);line-height:1.2}
+.lb-identity-avatar{width:72px;height:72px;border-radius:50%;border:3px solid var(--lb-bg,#fff);margin:-36px 0 0 1rem;object-fit:cover;background:var(--lb-bg-muted,#fafafa);flex-shrink:0;position:relative;z-index:2;display:block}
+.lb-identity-body{padding:0.5rem 1rem 1rem 1rem;display:flex;flex-direction:column;gap:0.375rem;flex:1 1 auto;min-height:0;overflow-y:auto}
+.lb-identity-name{font-size:1.25rem;font-weight:600;margin:0;color:var(--lb-text,#1f2937);line-height:1.2}
 .lb-identity-handle{font-size:0.9rem;color:var(--lb-text-secondary,#6b7280)}
-.lb-identity-bio{margin:0.5rem 0 0 0;line-height:1.5;color:var(--lb-text,#1f2937);white-space:pre-wrap;word-wrap:break-word;overflow-wrap:anywhere}
-.lb-identity-stats{display:flex;flex-wrap:wrap;gap:0.75rem;font-size:0.875rem;color:var(--lb-text-secondary,#6b7280);margin-top:0.5rem;align-items:center}
+.lb-identity-bio{margin:0;line-height:1.5;color:var(--lb-text,#1f2937);white-space:pre-wrap;word-wrap:break-word;overflow-wrap:anywhere}
+.lb-identity-stats{display:flex;flex-wrap:wrap;gap:0.75rem;font-size:0.875rem;color:var(--lb-text-secondary,#6b7280);margin:0.25rem 0 0 0;align-items:center}
 .lb-identity-stats strong{color:var(--lb-text,#1f2937);font-weight:600}
 .lb-identity-joined{margin-left:auto}
 .lb-identity-pinned{margin-top:0.75rem;padding-top:0.5rem;border-top:1px solid var(--lb-border,#e5e7eb)}

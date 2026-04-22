@@ -432,13 +432,13 @@ function viewContent(n){
       const follows=p.followsCount!=null?p.followsCount:456;
       const posts=p.postsCount!=null?p.postsCount:(p.posts||[]).length;
       let h='<div style="display:flex;flex-direction:column;width:100%;height:100%;border:1px solid rgba(0,0,0,0.08);border-radius:var(--box-radius);overflow:hidden;background:var(--box-bg,#fff)">';
-      h+='<div style="aspect-ratio:3/1;flex-shrink:0;'+(burl?'':'background:linear-gradient(135deg,#667eea,#764ba2)')+'">';
+      h+='<div style="aspect-ratio:3/1;max-height:40%;flex-shrink:0;overflow:hidden;'+(burl?'':'background:linear-gradient(135deg,#667eea,#764ba2)')+'">';
       if(burl)h+='<img src="'+esc(burl)+'" style="width:100%;height:100%;object-fit:cover;display:block" onerror="this.style.display=\'none\'">';
       h+='</div>';
-      h+='<div style="padding:0 10px 10px 10px;flex:1;min-height:0;overflow:hidden">';
-      if(aurl){h+='<img src="'+esc(aurl)+'" style="width:48px;height:48px;border-radius:50%;border:2px solid #fff;margin-top:-24px;object-fit:cover;background:#eee;display:block" onerror="this.style.display=\'none\'">';}
-      else{h+='<div style="width:48px;height:48px;border-radius:50%;border:2px solid #fff;margin-top:-24px;background:#ddd"></div>';}
-      h+='<div style="font-weight:600;font-size:0.95rem;margin-top:4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--box-text)">'+esc(name)+'</div>';
+      if(aurl){h+='<img src="'+esc(aurl)+'" style="width:48px;height:48px;border-radius:50%;border:2px solid #fff;margin:-24px 0 0 10px;object-fit:cover;background:#eee;display:block;position:relative;z-index:2;flex-shrink:0" onerror="this.style.display=\'none\'">';}
+      else{h+='<div style="width:48px;height:48px;border-radius:50%;border:2px solid #fff;margin:-24px 0 0 10px;background:#ddd;position:relative;z-index:2;flex-shrink:0"></div>';}
+      h+='<div style="padding:4px 10px 10px 10px;flex:1;min-height:0;overflow:hidden;display:flex;flex-direction:column;gap:2px">';
+      h+='<div style="font-weight:600;font-size:0.95rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--box-text)">'+esc(name)+'</div>';
       h+='<div style="font-size:0.75rem;color:#888">@'+esc(handle)+'</div>';
       if(bio)h+='<div style="font-size:0.75rem;color:var(--box-text);margin-top:4px;line-height:1.35;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden">'+esc(bio)+'</div>';
       h+='<div style="display:flex;gap:8px;font-size:0.7rem;color:#888;margin-top:6px"><span><strong style="color:var(--box-text)">'+followers+'</strong> followers</span><span><strong style="color:var(--box-text)">'+follows+'</strong> following</span><span><strong style="color:var(--box-text)">'+posts+'</strong> posts</span></div>';

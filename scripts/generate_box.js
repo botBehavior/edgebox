@@ -198,7 +198,7 @@ const FRAGMENTS = {
     // Identity
     html.push_str("<section class=\\"lb-identity\\">");
 
-    // Banner (optional)
+    // Banner (optional). Gradient fallback lives on .lb-identity-banner CSS.
     html.push_str("<div class=\\"lb-identity-banner\\">");
     if let Some(ref banner) = input.profile.banner_url {
         if !banner.is_empty() {
@@ -207,14 +207,15 @@ const FRAGMENTS = {
     }
     html.push_str("</div>");
 
-    html.push_str("<div class=\\"lb-identity-body\\">");
-
-    // Avatar (optional)
+    // Avatar (optional) — sibling of body so its negative top margin isn't
+    // clipped by the body's scroll container.
     if let Some(ref avatar) = input.profile.avatar_url {
         if !avatar.is_empty() {
             html.push_str(&format!("<img class=\\"lb-identity-avatar\\" src=\\"{}\\" alt=\\"\\">", sanitize_url(avatar)));
         }
     }
+
+    html.push_str("<div class=\\"lb-identity-body\\">");
 
     // Display name
     if !input.profile.display_name.is_empty() {
@@ -237,9 +238,7 @@ const FRAGMENTS = {
     html.push_str(&format!("<span><strong>{}</strong> following</span>", format_count(input.profile.follows_count)));
     html.push_str(&format!("<span><strong>{}</strong> posts</span>", format_count(input.profile.posts_count)));
     if let Some(ref joined) = input.profile.joined_at {
-        if joined.len() >= 7 {
-            let year = &joined[0..4];
-            let month_num = &joined[5..7];
+        if let (Some(year), Some(month_num)) = (joined.get(0..4), joined.get(5..7)) {
             let month_name = match month_num {
                 "01" => "Jan", "02" => "Feb", "03" => "Mar", "04" => "Apr",
                 "05" => "May", "06" => "Jun", "07" => "Jul", "08" => "Aug",
