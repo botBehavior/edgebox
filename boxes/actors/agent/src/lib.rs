@@ -1126,11 +1126,50 @@ fn parse_output(text: &str) -> (String, ParsedAction) {
             action_line = trimmed[7..].trim().to_string();
         }
     }
-    if action_line.is_empty() {
-        return (thought, ParsedAction::Wait);
+    if !action_line.is_empty() {
+        let action = parse_action(&action_line);
+        return (thought, action);
     }
-    let action = parse_action(&action_line);
-    (thought, action)
+    // Fallback: the LLM produced output but didn't use the structured
+    // Thought/Action format. Rather than silently WAIT (which would look
+    // like the agent swallowed the user's message), treat the whole
+    // response as a chat reply. This is what users expect from a chat
+    // UI: you send a message, you get a reply. The structured ReAct
+    // format is a stylistic preference of our prompt — not a guarantee
+    // the model honors. Extract the body (drop any Thought: prefix),
+    // trim, and emit as SAY. Empty output → WAIT (silent, nothing to say).
+    let reply = fallback_reply_text(text, &thought);
+    if reply.is_empty() {
+        (thought, ParsedAction::Wait)
+    } else {
+        (thought, ParsedAction::Say { text: reply })
+    }
+}
+
+// Extract a user-facing reply from unstructured LLM output. Strategy:
+//   1. If there's a "Thought:" line, prefer text AFTER the thought so
+//      we don't leak the reasoning scaffold into the chat.
+//   2. Otherwise, return the raw text (trimmed).
+//   3. Skip empty lines and stripped "Thought:" prefix.
+fn fallback_reply_text(raw: &str, thought: &str) -> String {
+    // Collect non-Thought/Action lines as the reply body.
+    let mut lines: Vec<&str> = Vec::new();
+    for line in raw.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() { continue; }
+        if trimmed.starts_with("Thought:") { continue; }
+        if trimmed.starts_with("Action:") { continue; }
+        lines.push(trimmed);
+    }
+    if !lines.is_empty() {
+        return lines.join(" ").trim().to_string();
+    }
+    // If the ONLY content was a Thought line, fall back to using it —
+    // better to show the user something than nothing.
+    if !thought.is_empty() {
+        return thought.to_string();
+    }
+    String::new()
 }
 
 // Split `my.tictactoe` or `page.compose` or bare `tictactoe` into

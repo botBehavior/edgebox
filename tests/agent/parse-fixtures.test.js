@@ -90,13 +90,19 @@ test("missing Thought still parses Action", async () => {
   assert.ok(inv, "action-only output still works");
 });
 
-test("missing Action falls through to WAIT", async () => {
+test("missing Action falls back to SAY with the Thought as reply", async () => {
+  // Real Gemma output frequently skips the Action line when the model
+  // interprets a user question as conversational. Rather than swallowing
+  // the response in silence (which looks like the chat is broken),
+  // fall back to SAY so the user sees what the model produced.
   const actor = await prepareAgent();
   const result = await driveInference(actor, "Thought: I don't have enough info to act");
   const inv = result.commands.find((c) => c.type === "actor.invoke");
   const tell = result.commands.find((c) => c.type === "agent.tell");
   assert.equal(inv, undefined, "no invoke when no Action");
-  assert.equal(tell, undefined, "no tell either (WAIT is silent)");
+  assert.ok(tell, "tell emitted as fallback");
+  assert.equal(tell.role, "assistant");
+  assert.match(tell.text, /don't have enough info/);
 });
 
 test("SAY action emits agent.tell with role=assistant", async () => {
@@ -154,11 +160,24 @@ test("WAIT clears observations and tool_results", async () => {
   assert.equal(s.tool_results.length, 0);
 });
 
-test("garbage output falls through to WAIT with no commands", async () => {
+test("unstructured output falls back to SAY", async () => {
+  // When the model doesn't follow the Thought/Action format at all, we
+  // don't want the user staring at a silent chat. Treat the whole
+  // response as a reply. This is the common case for conversational
+  // small talk ("hi", "what can you do?") where the model skips the
+  // scaffolding entirely.
   const actor = await prepareAgent();
   const result = await driveInference(actor, "I am a large language model and I cannot do that.");
   const inv = result.commands.find((c) => c.type === "actor.invoke");
   const tell = result.commands.find((c) => c.type === "agent.tell");
   assert.equal(inv, undefined);
-  assert.equal(tell, undefined, "unparseable output is silent, not hallucinated");
+  assert.ok(tell, "fallback SAY emitted");
+  assert.match(tell.text, /large language model/);
+});
+
+test("empty output is silent (no phantom tell)", async () => {
+  const actor = await prepareAgent();
+  const result = await driveInference(actor, "");
+  const tell = result.commands.find((c) => c.type === "agent.tell");
+  assert.equal(tell, undefined, "empty LLM output doesn't fabricate a reply");
 });

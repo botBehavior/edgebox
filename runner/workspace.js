@@ -39,6 +39,13 @@ let _contextCountEl = null;
 let _contextSaveBtn = null;
 let _contextCurrentValue = "";
 let _contextIsOwner = false;
+let _consentWrapEl = null;
+let _consentBtnEl = null;
+let _loadingWrapEl = null;
+let _loadingStageLabelEl = null;
+let _loadingBarEl = null;
+let _loadingDetailEl = null;
+let _lastLoadProgress = null;  // { file, loaded, total, stage, status }
 
 const STYLES = `
 #lb-workspace{position:fixed;top:0;right:0;bottom:0;width:380px;max-width:100vw;background:#fff;border-left:1px solid var(--lb-border,#e5e7eb);box-shadow:-4px 0 16px rgba(0,0,0,0.04);display:flex;flex-direction:column;transform:translateX(100%);transition:transform 0.22s ease;z-index:9500;font-family:system-ui,sans-serif;font-size:0.9rem;color:var(--lb-text,#1f2937)}
@@ -54,6 +61,19 @@ const STYLES = `
 .lb-ws-status-dot{font-size:0.7rem}
 .lb-ws-owner-pill{display:none;padding:0.1rem 0.4rem;border-radius:999px;background:rgba(22,163,74,0.1);color:var(--lb-success,#16a34a);font-size:0.65rem;font-weight:600;text-transform:uppercase;letter-spacing:0.04em;margin-left:auto}
 .lb-ws-owner-pill.lb-ws-owner-active{display:inline-block}
+.lb-ws-consent{display:none;padding:0.75rem 0.9rem;border-bottom:1px solid var(--lb-border,#e5e7eb);background:var(--lb-bg,#fff);flex-shrink:0}
+.lb-ws-consent.lb-ws-consent-visible{display:block}
+.lb-ws-consent-title{font-size:0.85rem;font-weight:600;color:var(--lb-text,#1f2937);margin-bottom:0.25rem}
+.lb-ws-consent-desc{font-size:0.75rem;color:var(--lb-text-secondary,#6b7280);line-height:1.45;margin-bottom:0.55rem}
+.lb-ws-consent-btn{padding:0.35rem 0.85rem;border:none;border-radius:6px;background:var(--lb-primary,#2563eb);color:#fff;font-size:0.8rem;font-weight:500;cursor:pointer;font-family:inherit}
+.lb-ws-consent-btn:hover{background:var(--lb-primary-hover,#1d4ed8)}
+.lb-ws-loading{display:none;padding:0.55rem 0.9rem;border-bottom:1px solid var(--lb-border,#e5e7eb);background:var(--lb-bg,#fff);flex-shrink:0}
+.lb-ws-loading.lb-ws-loading-visible{display:block}
+.lb-ws-loading-stage{font-size:0.75rem;color:var(--lb-text-secondary,#6b7280);margin-bottom:0.3rem;display:flex;align-items:center;gap:0.4rem}
+.lb-ws-loading-bar{height:4px;background:var(--lb-border,#e5e7eb);border-radius:2px;overflow:hidden}
+.lb-ws-loading-bar-fill{height:100%;background:var(--lb-primary,#2563eb);transition:width 0.25s ease;width:0}
+.lb-ws-loading-detail{font-size:0.7rem;color:var(--lb-text-tertiary,#9ca3af);margin-top:0.3rem}
+.lb-ws-loading-error{color:var(--lb-error,#dc2626)}
 .lb-ws-context{display:none;border-bottom:1px solid var(--lb-border,#e5e7eb);padding:0.5rem 0.9rem;background:#fff;flex-shrink:0}
 .lb-ws-context.lb-ws-context-visible{display:block}
 .lb-ws-context-label{font-size:0.7rem;color:var(--lb-text-secondary,#6b7280);font-weight:600;text-transform:uppercase;letter-spacing:0.04em;margin-bottom:0.35rem;display:flex;align-items:center;gap:0.35rem}
@@ -108,6 +128,16 @@ function buildDom() {
       <span class="lb-ws-status-dot">&#x25CF;</span>
       <span class="lb-ws-status-label">idle</span>
       <span class="lb-ws-owner-pill" title="You're on your own page — your agent has elevated permissions here">owner mode</span>
+    </div>
+    <div class="lb-ws-consent" role="region" aria-label="Enable AI">
+      <div class="lb-ws-consent-title">&#x2728; Enable AI</div>
+      <div class="lb-ws-consent-desc">Downloads <strong>Gemma 4</strong> (~3 GB) to run locally via WebGPU. No data sent to servers. Cached after first load.</div>
+      <button type="button" class="lb-ws-consent-btn">Load model</button>
+    </div>
+    <div class="lb-ws-loading" role="region" aria-label="Loading model">
+      <div class="lb-ws-loading-stage"><span>&#x25CB;</span><span class="lb-ws-loading-stage-label">Loading...</span></div>
+      <div class="lb-ws-loading-bar"><div class="lb-ws-loading-bar-fill"></div></div>
+      <div class="lb-ws-loading-detail"></div>
     </div>
     <div class="lb-ws-context" role="region" aria-label="Agent context">
       <div class="lb-ws-context-label">
@@ -174,7 +204,7 @@ function appendMessage(text, role) {
   _chatLogEl.scrollTop = _chatLogEl.scrollHeight;
 }
 
-function paintStatus(s) {
+function paintStatus(s, raw) {
   if (!_statusEl || !s) return;
   const dot = _statusEl.querySelector(".lb-ws-status-dot");
   const label = _statusEl.querySelector(".lb-ws-status-label");
@@ -191,6 +221,58 @@ function paintStatus(s) {
   }
   if (dot) dot.style.color = color;
   if (label) label.textContent = text;
+
+  // Consent / loading banner visibility — three mutually-exclusive states
+  // above the chat region:
+  //   modelStatus === "off"    → show Enable AI button
+  //   modelStatus loading/importing/... → show progress bar + stage
+  //   modelStatus === "ready" or "error" → both hidden (chat or error text)
+  const isOff = s.modelStatus === "off" || s.modelStatus === undefined;
+  const isLoading = ["importing", "tokenizer", "model", "warmup", "loading"].includes(s.modelStatus);
+  const isError = s.modelStatus === "error";
+
+  if (_consentWrapEl) _consentWrapEl.classList.toggle("lb-ws-consent-visible", isOff);
+  if (_loadingWrapEl) _loadingWrapEl.classList.toggle("lb-ws-loading-visible", isLoading || isError);
+
+  // Loading body: stage label + bar + detail
+  if (_loadingWrapEl && (isLoading || isError)) {
+    // Track raw load.progress for percent display (statusOnly calls lack it).
+    if (raw && raw.type === "load.progress" && raw.progress) {
+      _lastLoadProgress = raw.progress;
+    } else if (raw && raw.type === "load.error") {
+      _lastLoadProgress = { stage: "error", status: raw.error || "Load failed" };
+    } else if (raw && raw.type === "load.ready") {
+      _lastLoadProgress = null;
+    }
+
+    const p = _lastLoadProgress || {};
+    const stageNames = {
+      importing: "Importing library",
+      tokenizer: "Loading tokenizer",
+      model: "Downloading model (~3 GB)",
+      warmup: "Compiling shaders",
+      loading: "Loading",
+      error: "Load failed",
+    };
+    const stage = p.stage || s.modelStatus || "loading";
+    if (_loadingStageLabelEl) _loadingStageLabelEl.textContent = stageNames[stage] || stage;
+
+    let pct = 0;
+    let detail = "";
+    if (p.loaded && p.total && p.total > 0) {
+      pct = Math.round((p.loaded / p.total) * 100);
+      detail = p.file ? `${p.file} — ${pct}%` : `${pct}%`;
+    } else if (p.status) {
+      detail = p.status;
+    }
+    if (_loadingBarEl) _loadingBarEl.style.width = pct + "%";
+    if (_loadingDetailEl) {
+      _loadingDetailEl.textContent = detail;
+      _loadingDetailEl.classList.toggle("lb-ws-loading-error", isError);
+    }
+  } else if (!isLoading && !isError) {
+    _lastLoadProgress = null;
+  }
 }
 
 function handleSend(e) {
@@ -442,11 +524,29 @@ export function mount() {
   _contextTextareaEl = root.querySelector(".lb-ws-context-textarea");
   _contextCountEl = root.querySelector(".lb-ws-context-count");
   _contextSaveBtn = root.querySelector(".lb-ws-context-save");
+  _consentWrapEl = root.querySelector(".lb-ws-consent");
+  _consentBtnEl = root.querySelector(".lb-ws-consent-btn");
+  _loadingWrapEl = root.querySelector(".lb-ws-loading");
+  _loadingStageLabelEl = root.querySelector(".lb-ws-loading-stage-label");
+  _loadingBarEl = root.querySelector(".lb-ws-loading-bar-fill");
+  _loadingDetailEl = root.querySelector(".lb-ws-loading-detail");
 
   _closeBtn.addEventListener("click", () => setOpen(false));
   _openBtn.addEventListener("click", () => setOpen(true));
   _contextTextareaEl.addEventListener("input", updateContextCount);
   _contextSaveBtn.addEventListener("click", saveContext);
+  _consentBtnEl.addEventListener("click", () => {
+    agent.consent();
+    // Optimistic: flip to loading-looking state immediately so the button
+    // doesn't sit there looking unresponsive. Real status will overwrite.
+    _consentWrapEl.classList.remove("lb-ws-consent-visible");
+    _loadingWrapEl.classList.add("lb-ws-loading-visible");
+    if (_loadingStageLabelEl) _loadingStageLabelEl.textContent = "Starting...";
+    if (_loadingDetailEl) _loadingDetailEl.textContent = "";
+    if (_loadingBarEl) _loadingBarEl.style.width = "0";
+    // Nudge workspace open if it was collapsed.
+    if (!_open) setOpen(true);
+  });
 
   const form = root.querySelector(".lb-ws-chat-form");
   form.addEventListener("submit", handleSend);
@@ -463,7 +563,9 @@ export function mount() {
 
   // Subscribe to agent surface. getStatus is called synchronously inside
   // onStatus on subscribe so our first paint reflects current state.
-  agent.onStatus((s) => paintStatus(s));
+  // The raw (second) arg carries load.progress / load.error payloads so
+  // we can render file + percent during the 3 GB model download.
+  agent.onStatus((s, raw) => paintStatus(s, raw));
   agent.onTell((text, role) => appendMessage(text, role || "assistant"));
 
   setOpen(readStoredOpen(), { persist: false });
