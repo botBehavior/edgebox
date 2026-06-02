@@ -48,7 +48,7 @@ const _hasWebGPU = typeof navigator !== "undefined" && !!navigator.gpu;
 // (keyed by handle); per-page context (actors, pageData) is refreshed by
 // re-instantiating the wasm actor with config.restoredState on each nav.
 
-const DB_NAME = "linkbox-agent";
+const DB_NAME = "edgebox-agent";
 const DB_STORE = "state";
 
 let _agentInstance = null;

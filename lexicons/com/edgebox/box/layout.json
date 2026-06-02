@@ -1,7 +1,7 @@
 {
   "lexicon": 1,
-  "id": "com.linkbox.box.layout",
-  "description": "Grid-based visual layout spec for a linkBox Box. Compiled into a user-executable Wasm binary by the AppView. Fields across node types are kept in a single permissive shape to match the existing codegen contract; stricter per-type validation happens at compile.",
+  "id": "com.edgebox.box.layout",
+  "description": "Grid-based visual layout spec for a edgeBox Box. Compiled into a user-executable Wasm binary by the AppView. Fields across node types are kept in a single permissive shape to match the existing codegen contract; stricter per-type validation happens at compile.",
   "defs": {
     "main": {
       "type": "record",

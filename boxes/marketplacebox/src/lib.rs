@@ -322,7 +322,7 @@ function filterTag(tag) {
 // Listen for live catalog updates from presence system
 let _catalogDebounce = null;
 let _lastCatalogHash = '';
-window.addEventListener('linkbox-catalog-update', (e) => {
+window.addEventListener('edgebox-catalog-update', (e) => {
   // Only refresh if the catalog actually changed
   const newHash = JSON.stringify((e.detail || []).map(i => i.id + ':' + i.seeders).sort());
   if (newHash === _lastCatalogHash) return;
@@ -377,9 +377,9 @@ async function installActor(id, author, seeders, btn) {
   try {
     let result;
     // Try P2P first if seeders available and pool exists
-    if (seeders && seeders.length > 0 && window.__linkbox && window.__linkbox.requestActor) {
+    if (seeders && seeders.length > 0 && window.__edgebox && window.__edgebox.requestActor) {
       btn.textContent = 'P2P transfer...';
-      result = await window.__linkbox.requestActor(id, author, seeders);
+      result = await window.__edgebox.requestActor(id, author, seeders);
     }
     // Fall back to server install if P2P failed or unavailable
     if (!result || !result.ok) {

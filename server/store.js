@@ -67,15 +67,15 @@ async function fetchProfileFromAtproto(handle) {
       pdsUrl = ident.pdsUrl;
     }
     const bsky = await fetchRecord(pdsUrl, did, "app.bsky.actor.profile", "self");
-    const linkbox = await fetchRecord(pdsUrl, did, "com.linkbox.profile", "self");
-    if (!bsky && !linkbox) return null;
+    const edgebox = await fetchRecord(pdsUrl, did, "com.edgebox.profile", "self");
+    if (!bsky && !edgebox) return null;
     if (bsky) await cachePut("app.bsky.actor.profile", did, "self", bsky);
-    if (linkbox) await cachePut("com.linkbox.profile", did, "self", linkbox);
+    if (edgebox) await cachePut("com.edgebox.profile", did, "self", edgebox);
     view = await rebuildProfileView(did, handle);
     if (!view) return null;
   }
 
-  // Posts: union of com.linkbox.matter.post + app.bsky.feed.post from the
+  // Posts: union of com.edgebox.matter.post + app.bsky.feed.post from the
   // user's PDS (live XRPC, no cache needed). If pdsUrl wasn't already
   // resolved (profile view was a cache hit), resolve it directly via the
   // DID doc — we already have the DID, no need to re-hit DNS.
@@ -174,7 +174,7 @@ function blobRefToUrl(pdsUrl, did, blobRef) {
  * @returns {Promise<Object|null>} Parsed layout object, or null if not found
  */
 // Reads the layout for an identifier. Prefers the atproto-sourced cache
-// (com.linkbox.box.layout record) and falls back to legacy data/layouts/*.json.
+// (com.edgebox.box.layout record) and falls back to legacy data/layouts/*.json.
 export async function getLayout(identifier) {
   return getLayoutForIdentifier(identifier);
 }

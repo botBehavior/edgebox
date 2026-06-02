@@ -1,6 +1,6 @@
 {
   "lexicon": 1,
-  "id": "com.linkbox.agent.permissionSet",
+  "id": "com.edgebox.agent.permissionSet",
   "description": "A grant of scoped permissions from this account to a named external agent DID. The AppView reads these records to decide whether to accept an incoming agent.invoke call.",
   "defs": {
     "main": {
@@ -20,7 +20,7 @@
             "type": "array",
             "maxLength": 64,
             "items": { "type": "string", "maxLength": 256 },
-            "description": "Scope strings, e.g. 'rpc:com.linkbox.agent.invoke?actorId=ai-chat'."
+            "description": "Scope strings, e.g. 'rpc:com.edgebox.agent.invoke?actorId=ai-chat'."
           },
           "grantedAt": { "type": "string", "format": "datetime" },
           "expiresAt": {

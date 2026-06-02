@@ -465,13 +465,13 @@ function matterTypeToCollection(matterType) {
   switch (matterType) {
     case "track":
     case "music":
-      return "com.linkbox.matter.track";
+      return "com.edgebox.matter.track";
     case "image":
-      return "com.linkbox.matter.image";
+      return "com.edgebox.matter.image";
     case "game":
-      return "com.linkbox.matter.game";
+      return "com.edgebox.matter.game";
     default:
-      return "com.linkbox.matter.post";
+      return "com.edgebox.matter.post";
   }
 }
 
@@ -481,11 +481,11 @@ function buildMatterRecord(matterType, { title, content, metadata }) {
     createdAt: new Date().toISOString(),
   };
   switch (matterTypeToCollection(matterType)) {
-    case "com.linkbox.matter.track":
+    case "com.edgebox.matter.track":
       return { ...base, title, artist: metadata?.artist, description: content, duration: metadata?.duration };
-    case "com.linkbox.matter.image":
+    case "com.edgebox.matter.image":
       return { ...base, caption: content, alt: metadata?.alt };
-    case "com.linkbox.matter.game":
+    case "com.edgebox.matter.game":
       return { ...base, gameType: metadata?.gameType || "unknown", result: title || "played", summary: content, metadata: metadata || {} };
     default:
       return { ...base, title: title || undefined, content };
@@ -574,12 +574,12 @@ function handleLoginPage(req, res, session) {
   const nav = renderNav(session, req.url);
   const content = `<div style="font-family:system-ui,sans-serif;max-width:420px;margin:4rem auto;padding:0 1rem">
 <style>h1{font-size:1.4rem}input,button{display:block;width:100%;padding:0.5rem;margin:0.5rem 0;border:1px solid #ccc;border-radius:4px;font-size:1rem;box-sizing:border-box}button{background:#2563eb;color:#fff;border:none;cursor:pointer}button:hover{background:#1d4ed8}button:disabled{background:#9ca3af;cursor:not-allowed}a{color:#2563eb}.hint{font-size:0.8rem;color:#9ca3af;margin:-0.25rem 0 0.5rem}</style>
-<h1>linkBox</h1>${errorMsg}
+<h1>edgeBox</h1>${errorMsg}
 <p class="hint">Log in with any atproto handle (e.g. <code>alice.bsky.social</code>, <code>alice.test</code>).</p>
 <form method="POST" action="/auth/login"><input name="handle" placeholder="handle (e.g. you.bsky.social)" required autocomplete="username" autocapitalize="off"><input name="password" type="password" placeholder="Password or app-password" required autocomplete="current-password"><button type="submit">Log in</button></form>
 <p>No account yet? <a href="/register">Sign up on an atproto PDS</a> first.</p></div>`;
   setHeaders(res, 200, "text/html; charset=utf-8");
-  res.end(buildPage("Login — linkBox", nav, content));
+  res.end(buildPage("Login — edgeBox", nav, content));
 }
 
 function handleRegisterPage(req, res, session) {
@@ -587,13 +587,13 @@ function handleRegisterPage(req, res, session) {
   const content = `<div style="font-family:system-ui,sans-serif;max-width:540px;margin:4rem auto;padding:0 1rem;line-height:1.55">
 <style>h1{font-size:1.4rem}a{color:#2563eb}code{background:#f3f4f6;padding:0.1rem 0.35rem;border-radius:4px;font-size:0.9em}.card{border:1px solid #e5e7eb;border-radius:8px;padding:1rem 1.25rem;margin:0.75rem 0;background:#fff}.card h3{margin-top:0;font-size:1rem}</style>
 <h1>Create an account</h1>
-<p>linkBox is atproto-native — your identity lives on an atproto PDS, not on our servers. Pick whichever route fits:</p>
+<p>edgeBox is atproto-native — your identity lives on an atproto PDS, not on our servers. Pick whichever route fits:</p>
 <div class="card"><h3>Bluesky (easiest)</h3><p>Sign up at <a href="https://bsky.app" target="_blank" rel="noopener">bsky.app</a>. Once you have a handle, <a href="https://bsky.app/settings/app-passwords" target="_blank" rel="noopener">create an app-password</a> and use it here with your handle.</p></div>
 <div class="card"><h3>Self-hosted PDS</h3><p>Run your own atproto PDS (see <a href="https://atproto.com/guides/self-hosting" target="_blank" rel="noopener">atproto.com/guides/self-hosting</a>), then log in with your handle + password.</p></div>
 <div class="card"><h3>Local dev</h3><p>Run <code>bash deploy/dev-pds/up.sh</code> then <code>node scripts/seed_dev_pds.js</code>. Log in as <code>alice.test</code> with the password printed by the seed script.</p></div>
 <p><a href="/login">← Back to login</a></p></div>`;
   setHeaders(res, 200, "text/html; charset=utf-8");
-  res.end(buildPage("Sign up — linkBox", nav, content));
+  res.end(buildPage("Sign up — edgeBox", nav, content));
 }
 
 async function handleAuthLogin(req, res) {
@@ -779,14 +779,14 @@ async function handleEditor(req, res, username, session) {
       const cleaned = stripUndefinedAndNulls(layoutSpec);
       const record = { ...cleaned, updatedAt: new Date().toISOString() };
       const writeResult = await putRecordForSession(
-        session, "com.linkbox.box.layout", "self", record,
+        session, "com.edgebox.box.layout", "self", record,
       );
       if (!writeResult.ok) {
         console.warn(`[edit] PDS layout write failed for ${session.did}: ${writeResult.error} (status=${writeResult.status || "?"})`);
         // Fallback: compile locally anyway so the user's Box updates even if
         // the PDS rejected the lexicon. The layout won't federate to other
         // AppViews until the write succeeds, but the immediate edit works.
-        await cachePutRecord("com.linkbox.box.layout", session.did, "self", record);
+        await cachePutRecord("com.edgebox.box.layout", session.did, "self", record);
         const compileResult = await compileForDid(session.did, layoutSpec);
         if (!compileResult.ok) {
           setHeaders(res, 400, "application/json");
@@ -799,7 +799,7 @@ async function handleEditor(req, res, username, session) {
         return;
       }
       // Write-through cache so SSR reads the new layout immediately.
-      await cachePutRecord("com.linkbox.box.layout", session.did, "self", record);
+      await cachePutRecord("com.edgebox.box.layout", session.did, "self", record);
       // Compile directly so the user sees the new Box right away (the
       // firehose will trigger a redundant recompile later — debounce handles it).
       const compileResult = await compileForDid(session.did, layoutSpec);
@@ -1985,7 +1985,7 @@ const server = createServer(async (req, res) => {
       res.end(JSON.stringify({
         ok: false,
         error: "Registration moved",
-        message: "linkBox is atproto-native. Create an account on an atproto PDS (e.g. bsky.app) and log in here with your handle.",
+        message: "edgeBox is atproto-native. Create an account on an atproto PDS (e.g. bsky.app) and log in here with your handle.",
       }));
       return;
     }
@@ -2072,7 +2072,7 @@ const server = createServer(async (req, res) => {
       let data; try { data = JSON.parse(body); } catch { setHeaders(res, 400, "application/json"); res.end(JSON.stringify({ ok: false, error: "Invalid JSON" })); return; }
       if (!data.target || !USERNAME_RE.test(data.target)) { setHeaders(res, 400, "application/json"); res.end(JSON.stringify({ ok: false, error: "Valid target required" })); return; }
 
-      // Atproto path: write a com.linkbox.graph.follow record pointing at the target's DID.
+      // Atproto path: write a com.edgebox.graph.follow record pointing at the target's DID.
       if (session.did && session.accessJwt) {
         const targetDid = await resolveTargetToDid(data.target);
         if (!targetDid) {
@@ -2082,13 +2082,13 @@ const server = createServer(async (req, res) => {
         }
         const rkey = generateTid();
         const record = { subject: targetDid, createdAt: new Date().toISOString() };
-        const writeResult = await putRecordForSession(session, "com.linkbox.graph.follow", rkey, record);
+        const writeResult = await putRecordForSession(session, "com.edgebox.graph.follow", rkey, record);
         if (!writeResult.ok) {
           setHeaders(res, 502, "application/json");
           res.end(JSON.stringify({ ok: false, error: writeResult.error }));
           return;
         }
-        await cachePutRecord("com.linkbox.graph.follow", session.did, rkey, record);
+        await cachePutRecord("com.edgebox.graph.follow", session.did, rkey, record);
         setHeaders(res, 200, "application/json");
         res.end(JSON.stringify({ ok: true, target: data.target, did: targetDid }));
         return;
@@ -2107,7 +2107,7 @@ const server = createServer(async (req, res) => {
       let data; try { data = JSON.parse(body); } catch { setHeaders(res, 400, "application/json"); res.end(JSON.stringify({ ok: false, error: "Invalid JSON" })); return; }
       if (!data.target || !USERNAME_RE.test(data.target)) { setHeaders(res, 400, "application/json"); res.end(JSON.stringify({ ok: false, error: "Valid target required" })); return; }
 
-      // Atproto path: delete the matching com.linkbox.graph.follow record.
+      // Atproto path: delete the matching com.edgebox.graph.follow record.
       if (session.did && session.accessJwt) {
         const targetDid = await resolveTargetToDid(data.target);
         if (!targetDid) {
@@ -2116,10 +2116,10 @@ const server = createServer(async (req, res) => {
           return;
         }
         // Find the follow record whose subject matches.
-        const follows = await listRecordsForDid("com.linkbox.graph.follow", session.did);
+        const follows = await listRecordsForDid("com.edgebox.graph.follow", session.did);
         const hit = follows.find((f) => f.record?.subject === targetDid);
         if (hit) {
-          await deleteRecordForSession(session, "com.linkbox.graph.follow", hit.rkey);
+          await deleteRecordForSession(session, "com.edgebox.graph.follow", hit.rkey);
           await cachePutRecord.bind(null); // noop import-keepalive; actual delete below
           // Invalidate cache: re-fetch would miss, but for now we can update the cache directly.
           // (cachePutRecord writes; for deletes, the indexer normally handles it — on direct
@@ -2542,7 +2542,7 @@ const server = createServer(async (req, res) => {
         return;
       }
 
-      // Atproto path: write a com.linkbox.matter.* record to the user's PDS.
+      // Atproto path: write a com.edgebox.matter.* record to the user's PDS.
       if (session.did && session.accessJwt) {
         const collection = matterTypeToCollection(matterType);
         const record = buildMatterRecord(matterType, { title, content, metadata: matter.metadata });
@@ -2950,7 +2950,7 @@ const compileQueue = createCompileQueue({
   logger: console,
 });
 
-// Jetstream indexer — populates the AppView cache with com.linkbox.* and
+// Jetstream indexer — populates the AppView cache with com.edgebox.* and
 // app.bsky.* records. Disabled by default in dev to keep startup offline-safe;
 // set JETSTREAM=1 (or provide JETSTREAM_ENDPOINT=wss://...) to enable.
 let indexer = null;
@@ -2963,7 +2963,7 @@ if (process.env.JETSTREAM === "1" || process.env.JETSTREAM_ENDPOINT) {
 }
 
 server.listen(PORT, () => {
-  console.log(`linkBox server running at http://localhost:${PORT}`);
+  console.log(`edgeBox server running at http://localhost:${PORT}`);
   if (indexer) console.log(`[jetstream] indexer enabled`);
 });
 

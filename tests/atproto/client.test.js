@@ -202,7 +202,7 @@ test("listRecords returns records array + cursor", async () => {
       const { records, cursor } = await listRecords(
         "https://pds.example",
         PLC_DID,
-        "com.linkbox.matter.post",
+        "com.edgebox.matter.post",
       );
       assert.equal(records.length, 2);
       assert.equal(cursor, "next-page-token");

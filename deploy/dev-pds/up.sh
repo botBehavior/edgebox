@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Boots a local atproto PDS for linkBox development on http://localhost:2583.
+# Boots a local atproto PDS for edgeBox development on http://localhost:2583.
 # Generates ephemeral secrets into deploy/dev-pds/.env on first run.
 #
 # Requirements: Docker + docker compose.

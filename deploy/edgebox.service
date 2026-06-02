@@ -1,18 +1,18 @@
 [Unit]
-Description=linkBox Server
+Description=edgeBox Server
 After=network.target
 
 [Service]
 Type=simple
-User=linkbox
-WorkingDirectory=/opt/linkbox
+User=edgebox
+WorkingDirectory=/opt/edgebox
 ExecStart=/usr/bin/node server/index.js
 Restart=on-failure
 RestartSec=5
 
 Environment=NODE_ENV=production
 Environment=PORT=3000
-Environment=DATA_DIR=/opt/linkbox/data
+Environment=DATA_DIR=/opt/edgebox/data
 # Set your invite code here:
 # Environment=INVITE_CODE=your-secret-code
 

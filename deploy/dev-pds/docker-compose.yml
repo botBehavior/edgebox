@@ -1,4 +1,4 @@
-# Local atproto PDS for linkBox development.
+# Local atproto PDS for edgeBox development.
 # Runs Bluesky's reference PDS on http://localhost:2583 with invites disabled
 # so the seed script can create alice/dist/govspiders/claude_agent freely.
 #
@@ -8,7 +8,7 @@
 
 services:
   pds:
-    container_name: linkbox-dev-pds
+    container_name: edgebox-dev-pds
     image: ghcr.io/bluesky-social/pds:latest
     restart: unless-stopped
     ports:
@@ -32,7 +32,7 @@ services:
 
       # Optional: disable email verification in dev (no SMTP configured).
       PDS_EMAIL_FROM_ADDRESS: "noreply@localhost"
-      PDS_SERVICE_NAME: "linkBox dev PDS"
+      PDS_SERVICE_NAME: "edgeBox dev PDS"
 
       # Local-only DID. Skip PLC registration for speed; accounts use did:plc
       # registered against the public PLC directory by default (still works

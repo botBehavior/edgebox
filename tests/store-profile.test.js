@@ -64,7 +64,7 @@ test("getProfile via atproto path returns merged shape", async () => {
                 body: { uri: "at://x", cid: "c1", value: { displayName: "Alice J", description: "hi" } },
               };
             }
-            if (url.includes("com.linkbox.profile")) {
+            if (url.includes("com.edgebox.profile")) {
               return {
                 status: 200,
                 body: { uri: "at://y", cid: "c2", value: { links: [{ label: "Site", url: "https://x" }] } },

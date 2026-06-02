@@ -1,6 +1,6 @@
-# Foundation — linkBox Platform
+# Foundation — edgeBox Platform
 
-The mental model, architectural decisions, and design philosophy behind linkBox. Read this before designing features or making architectural choices. The decisions here were made deliberately; understand the reasoning before changing anything.
+The mental model, architectural decisions, and design philosophy behind edgeBox. Read this before designing features or making architectural choices. The decisions here were made deliberately; understand the reasoning before changing anything.
 
 ---
 
@@ -8,11 +8,11 @@ The mental model, architectural decisions, and design philosophy behind linkBox.
 
 ### The Surface
 
-linkBox starts as "programmable profile pages" — think Linktree or Carrd, but with real logic instead of rigid templates. Users get a public URL, a page that reflects their content, and the ability to customize how that content is presented.
+edgeBox starts as "programmable profile pages" — think Linktree or Carrd, but with real logic instead of rigid templates. Users get a public URL, a page that reflects their content, and the ability to customize how that content is presented.
 
 ### The Reality
 
-linkBox is a **user-generated software execution platform** embedded inside a social graph. Users ship *logic*, not content. The platform executes that logic safely on the visitor's device. The output happens to be HTML today. In the future it can be anything a browser can render.
+edgeBox is a **user-generated software execution platform** embedded inside a social graph. Users ship *logic*, not content. The platform executes that logic safely on the visitor's device. The output happens to be HTML today. In the future it can be anything a browser can render.
 
 The closest analogies:
 - **Cloudflare Workers** — serverless functions, but user-facing

@@ -4,10 +4,10 @@
 import { listRecordsForDid } from "./cache.js";
 
 export const MATTER_COLLECTIONS = [
-  "com.linkbox.matter.post",
-  "com.linkbox.matter.track",
-  "com.linkbox.matter.image",
-  "com.linkbox.matter.game",
+  "com.edgebox.matter.post",
+  "com.edgebox.matter.track",
+  "com.edgebox.matter.image",
+  "com.edgebox.matter.game",
 ];
 
 // Returns all matter records owned by a DID, across all matter types, sorted
@@ -21,7 +21,7 @@ export async function listMatterForDid(did, { limit = Infinity } = {}) {
       out.push({
         did,
         collection,
-        matterType: collection.replace("com.linkbox.matter.", ""),
+        matterType: collection.replace("com.edgebox.matter.", ""),
         rkey: item.rkey,
         record: item.record,
         createdAt: item.record?.createdAt || "",

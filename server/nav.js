@@ -35,5 +35,5 @@ export function renderNav(session, currentPath) {
       `<a href="/login"${isActive("/login")}>Log in</a>`;
   }
 
-  return `<nav id="edgebox-nav"><a href="/" class="lb-brand">linkBox</a>${links}</nav>`;
+  return `<nav id="edgebox-nav"><a href="/" class="lb-brand">edgeBox</a>${links}</nav>`;
 }

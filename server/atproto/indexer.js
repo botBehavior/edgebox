@@ -2,7 +2,7 @@
 // indexer updates the cache and, where relevant, rebuilds derived views
 // (e.g. the merged profile view for SSR).
 
-import { JetstreamClient, LINKBOX_COLLECTIONS } from "./jetstream.js";
+import { JetstreamClient, EDGEBOX_COLLECTIONS } from "./jetstream.js";
 import {
   putRecord,
   deleteRecord,
@@ -14,13 +14,13 @@ import {
 export function createIndexer({ endpoint, logger = console, compileQueue = null } = {}) {
   const client = new JetstreamClient({
     endpoint,
-    wantedCollections: LINKBOX_COLLECTIONS,
+    wantedCollections: EDGEBOX_COLLECTIONS,
     logger,
   });
 
   // Record events: write to cache, rebuild derived views for profile collections,
   // and trigger compiles when a layout record changes.
-  for (const collection of LINKBOX_COLLECTIONS) {
+  for (const collection of EDGEBOX_COLLECTIONS) {
     client.on(collection, async (evt) => {
       try {
         if (evt.operation === "delete") {
@@ -31,13 +31,13 @@ export function createIndexer({ endpoint, logger = console, compileQueue = null 
 
         if (
           evt.collection === "app.bsky.actor.profile" ||
-          evt.collection === "com.linkbox.profile"
+          evt.collection === "com.edgebox.profile"
         ) {
           await rebuildProfileView(evt.did);
         }
 
         if (
-          evt.collection === "com.linkbox.box.layout" &&
+          evt.collection === "com.edgebox.box.layout" &&
           evt.operation !== "delete" &&
           compileQueue
         ) {

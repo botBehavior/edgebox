@@ -18,13 +18,13 @@ test("indexer writes matter record to cache on commit event", async () => {
       did: DID,
       time_us: 1,
       commit: {
-        collection: "com.linkbox.matter.post",
+        collection: "com.edgebox.matter.post",
         rkey: "tid-abc",
         operation: "create",
         record: { content: "hello", createdAt: "2026-04-18T00:00:00Z" },
       },
     });
-    const cached = await getRecord("com.linkbox.matter.post", DID, "tid-abc");
+    const cached = await getRecord("com.edgebox.matter.post", DID, "tid-abc");
     assert.ok(cached);
     assert.equal(cached.content, "hello");
   });
@@ -51,7 +51,7 @@ test("indexer rebuilds profile view when app.bsky.actor.profile commits", async 
   });
 });
 
-test("indexer rebuilds profile view when com.linkbox.profile commits", async () => {
+test("indexer rebuilds profile view when com.edgebox.profile commits", async () => {
   await withTempDataDir(async () => {
     const indexer = createIndexer({ endpoint: "wss://nope", logger: silent() });
     await indexer._dispatch({
@@ -59,7 +59,7 @@ test("indexer rebuilds profile view when com.linkbox.profile commits", async () 
       did: DID,
       time_us: 3,
       commit: {
-        collection: "com.linkbox.profile",
+        collection: "com.edgebox.profile",
         rkey: "self",
         operation: "create",
         record: { links: [{ label: "hi", url: "https://x" }] },
@@ -79,28 +79,28 @@ test("indexer deletes cached record on delete op", async () => {
       kind: "commit",
       did: DID,
       commit: {
-        collection: "com.linkbox.matter.post",
+        collection: "com.edgebox.matter.post",
         rkey: "tid-x",
         operation: "create",
         record: { content: "a" },
       },
     });
-    assert.ok(await getRecord("com.linkbox.matter.post", DID, "tid-x"));
+    assert.ok(await getRecord("com.edgebox.matter.post", DID, "tid-x"));
     // Then delete.
     await indexer._dispatch({
       kind: "commit",
       did: DID,
       commit: {
-        collection: "com.linkbox.matter.post",
+        collection: "com.edgebox.matter.post",
         rkey: "tid-x",
         operation: "delete",
       },
     });
-    assert.equal(await getRecord("com.linkbox.matter.post", DID, "tid-x"), null);
+    assert.equal(await getRecord("com.edgebox.matter.post", DID, "tid-x"), null);
   });
 });
 
-test("indexer triggers compile queue on com.linkbox.box.layout event", async () => {
+test("indexer triggers compile queue on com.edgebox.box.layout event", async () => {
   await withTempDataDir(async () => {
     const enqueued = [];
     const fakeQueue = { enqueue: (did) => enqueued.push(did) };
@@ -113,7 +113,7 @@ test("indexer triggers compile queue on com.linkbox.box.layout event", async () 
       kind: "commit",
       did: DID,
       commit: {
-        collection: "com.linkbox.box.layout",
+        collection: "com.edgebox.box.layout",
         rkey: "self",
         operation: "create",
         record: { boxType: "personal", layout: [] },
@@ -136,7 +136,7 @@ test("indexer does not enqueue compile for unrelated collections", async () => {
       kind: "commit",
       did: DID,
       commit: {
-        collection: "com.linkbox.matter.post",
+        collection: "com.edgebox.matter.post",
         rkey: "x",
         operation: "create",
         record: { content: "hi" },

@@ -7,13 +7,13 @@ import {
   validateLexicon,
 } from "../../server/atproto/lexicons.js";
 
-test("loadLexicons finds all 10 linkBox lexicons", async () => {
+test("loadLexicons finds all 10 edgeBox lexicons", async () => {
   const map = await loadLexicons({ reload: true });
-  const ids = Array.from(map.keys()).filter((id) => id.startsWith("com.linkbox."));
-  assert.equal(ids.length, 10, `expected 10 com.linkbox.* lexicons, found ${ids.length}`);
+  const ids = Array.from(map.keys()).filter((id) => id.startsWith("com.edgebox."));
+  assert.equal(ids.length, 10, `expected 10 com.edgebox.* lexicons, found ${ids.length}`);
 });
 
-test("every linkBox lexicon passes validateLexicon", async () => {
+test("every edgeBox lexicon passes validateLexicon", async () => {
   const map = await loadLexicons({ reload: true });
   for (const [id, doc] of map.entries()) {
     const err = validateLexicon(doc);
@@ -41,8 +41,8 @@ test("listLexiconIds returns a sorted unique list", async () => {
 });
 
 test("getLexicon returns the specific doc by NSID", async () => {
-  const doc = await getLexicon("com.linkbox.box.layout");
-  assert.equal(doc.id, "com.linkbox.box.layout");
+  const doc = await getLexicon("com.edgebox.box.layout");
+  assert.equal(doc.id, "com.edgebox.box.layout");
   assert.equal(doc.lexicon, 1);
   assert.equal(doc.defs.main.type, "record");
   assert.equal(doc.defs.main.key, "literal:self");
@@ -53,23 +53,23 @@ test("getLexicon returns null for unknown NSID", async () => {
   assert.equal(doc, null);
 });
 
-test("com.linkbox.matter.* lexicons all use tid keys", async () => {
+test("com.edgebox.matter.* lexicons all use tid keys", async () => {
   for (const type of ["post", "track", "image", "game"]) {
-    const doc = await getLexicon(`com.linkbox.matter.${type}`);
+    const doc = await getLexicon(`com.edgebox.matter.${type}`);
     assert.equal(doc.defs.main.key, "tid", `matter.${type} should use tid keys`);
   }
 });
 
-test("com.linkbox.graph.follow shape matches app.bsky.graph.follow intent", async () => {
-  const doc = await getLexicon("com.linkbox.graph.follow");
+test("com.edgebox.graph.follow shape matches app.bsky.graph.follow intent", async () => {
+  const doc = await getLexicon("com.edgebox.graph.follow");
   const record = doc.defs.main.record;
   assert.ok(record.required.includes("subject"));
   assert.ok(record.required.includes("createdAt"));
   assert.equal(record.properties.subject.format, "did");
 });
 
-test("com.linkbox.actor.publication declares skill sub-schema", async () => {
-  const doc = await getLexicon("com.linkbox.actor.publication");
+test("com.edgebox.actor.publication declares skill sub-schema", async () => {
+  const doc = await getLexicon("com.edgebox.actor.publication");
   assert.equal(doc.defs.skill.type, "object");
   assert.ok(doc.defs.skill.required.includes("name"));
 });

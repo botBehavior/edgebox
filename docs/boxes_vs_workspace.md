@@ -2,7 +2,7 @@
 
 > **Boxes express. Workspace acts.**
 
-linkBox has two distinct artifacts, both owned by the user, both local-first, both zero-server-runtime. This doc exists so actor authors, future contributors, and anyone designing new capabilities know which one their thing belongs in.
+edgeBox has two distinct artifacts, both owned by the user, both local-first, both zero-server-runtime. This doc exists so actor authors, future contributors, and anyone designing new capabilities know which one their thing belongs in.
 
 ## The split
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Bootstrap a fresh Ubuntu/Debian server for linkBox.
+# Bootstrap a fresh Ubuntu/Debian server for edgeBox.
 # Run as root on the Hetzner CAX11.
 
 set -euo pipefail
@@ -17,12 +17,12 @@ apt-get install -y git curl build-essential pkg-config
 echo "=== Installing binaryen (wasm-opt) ==="
 apt-get install -y binaryen
 
-echo "=== Creating linkbox user ==="
-id linkbox &>/dev/null || useradd -r -m -s /bin/bash linkbox
+echo "=== Creating edgebox user ==="
+id edgebox &>/dev/null || useradd -r -m -s /bin/bash edgebox
 
-echo "=== Installing Rust (as linkbox user) ==="
-su - linkbox -c 'curl --proto "=https" --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y'
-su - linkbox -c 'source ~/.cargo/env && rustup target add wasm32-unknown-unknown'
+echo "=== Installing Rust (as edgebox user) ==="
+su - edgebox -c 'curl --proto "=https" --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y'
+su - edgebox -c 'source ~/.cargo/env && rustup target add wasm32-unknown-unknown'
 
 echo "=== Installing Caddy ==="
 apt-get install -y debian-keyring debian-archive-keyring apt-transport-https
@@ -33,9 +33,9 @@ apt-get install -y caddy
 
 echo "=== Setup complete ==="
 echo "Next steps:"
-echo "  1. Clone repo:  su - linkbox -c 'git clone <repo-url> /opt/linkbox'"
-echo "  2. Seed data:   su - linkbox -c 'bash /opt/linkbox/scripts/seed.sh'"
+echo "  1. Clone repo:  su - edgebox -c 'git clone <repo-url> /opt/edgebox'"
+echo "  2. Seed data:   su - edgebox -c 'bash /opt/edgebox/scripts/seed.sh'"
 echo "  3. Edit Caddyfile: /etc/caddy/Caddyfile"
-echo "  4. Copy service: cp /opt/linkbox/deploy/linkbox.service /etc/systemd/system/"
-echo "  5. Set invite code in /etc/systemd/system/linkbox.service"
-echo "  6. systemctl daemon-reload && systemctl enable --now linkbox caddy"
+echo "  4. Copy service: cp /opt/edgebox/deploy/edgebox.service /etc/systemd/system/"
+echo "  5. Set invite code in /etc/systemd/system/edgebox.service"
+echo "  6. systemctl daemon-reload && systemctl enable --now edgebox caddy"

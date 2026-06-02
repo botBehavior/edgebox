@@ -1,6 +1,6 @@
 {
   "lexicon": 1,
-  "id": "com.linkbox.matter.image",
+  "id": "com.edgebox.matter.image",
   "description": "An image matter. A single image with optional caption, served via the viewer's local Views.",
   "defs": {
     "main": {

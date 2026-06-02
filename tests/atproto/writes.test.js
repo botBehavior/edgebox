@@ -17,15 +17,15 @@ test("putRecordForSession issues a putRecord XRPC call", async () => {
     {
       "https://pds.example/xrpc/com.atproto.repo.putRecord": {
         status: 200,
-        body: { uri: "at://did:plc:abc/com.linkbox.box.layout/self", cid: "bafy..." },
+        body: { uri: "at://did:plc:abc/com.edgebox.box.layout/self", cid: "bafy..." },
       },
     },
     async (calls) => {
-      const result = await putRecordForSession(SESSION, "com.linkbox.box.layout", "self", {
+      const result = await putRecordForSession(SESSION, "com.edgebox.box.layout", "self", {
         boxType: "personal", layout: [],
       });
       assert.equal(result.ok, true);
-      assert.equal(result.uri, "at://did:plc:abc/com.linkbox.box.layout/self");
+      assert.equal(result.uri, "at://did:plc:abc/com.edgebox.box.layout/self");
       assert.equal(calls.length, 1);
       capturedInit = calls[0].init;
     },
@@ -34,9 +34,9 @@ test("putRecordForSession issues a putRecord XRPC call", async () => {
   assert.match(capturedInit.headers.authorization || capturedInit.headers.Authorization, /Bearer ACCESS/);
   const body = JSON.parse(capturedInit.body);
   assert.equal(body.repo, SESSION.did);
-  assert.equal(body.collection, "com.linkbox.box.layout");
+  assert.equal(body.collection, "com.edgebox.box.layout");
   assert.equal(body.rkey, "self");
-  assert.equal(body.record.$type, "com.linkbox.box.layout");
+  assert.equal(body.record.$type, "com.edgebox.box.layout");
 });
 
 test("putRecordForSession returns ok:false with error on non-2xx", async () => {
@@ -74,11 +74,11 @@ test("putRecordForSession stamps $type onto the record if missing", async () => 
       },
     },
     async (calls) => {
-      await putRecordForSession(SESSION, "com.linkbox.box.layout", "self", {
+      await putRecordForSession(SESSION, "com.edgebox.box.layout", "self", {
         boxType: "personal",
       });
       seenBody = JSON.parse(calls[0].init.body);
     },
   );
-  assert.equal(seenBody.record.$type, "com.linkbox.box.layout");
+  assert.equal(seenBody.record.$type, "com.edgebox.box.layout");
 });

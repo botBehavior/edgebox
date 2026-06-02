@@ -13,7 +13,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 export async function makeTempDataDir() {
-  return await mkdtemp(join(tmpdir(), "linkbox-test-"));
+  return await mkdtemp(join(tmpdir(), "edgebox-test-"));
 }
 
 export async function withTempDataDir(fn) {

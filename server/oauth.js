@@ -94,7 +94,7 @@ export function clientMetadata(origin) {
   const base = origin.replace(/\/$/, "");
   return {
     client_id: `${base}/oauth/client-metadata.json`,
-    client_name: "linkBox",
+    client_name: "edgeBox",
     client_uri: base,
     redirect_uris: [`${base}/oauth/callback`],
     grant_types: ["authorization_code", "refresh_token"],

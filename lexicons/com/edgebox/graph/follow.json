@@ -1,7 +1,7 @@
 {
   "lexicon": 1,
-  "id": "com.linkbox.graph.follow",
-  "description": "A linkBox-specific follow relationship. Used in addition to app.bsky.graph.follow — the effective feed graph is the union of the two. Lets users follow linkBox-specific actors/bots without polluting their Bluesky follow list.",
+  "id": "com.edgebox.graph.follow",
+  "description": "A edgeBox-specific follow relationship. Used in addition to app.bsky.graph.follow — the effective feed graph is the union of the two. Lets users follow edgeBox-specific actors/bots without polluting their Bluesky follow list.",
   "defs": {
     "main": {
       "type": "record",

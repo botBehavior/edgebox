@@ -1,7 +1,7 @@
 {
   "lexicon": 1,
-  "id": "com.linkbox.actor.publication",
-  "description": "An actor published to the linkBox marketplace by this account. The Wasm binary is attached as a blob; metadata describes capability (emits/consumes) and skills for agent discovery.",
+  "id": "com.edgebox.actor.publication",
+  "description": "An actor published to the edgeBox marketplace by this account. The Wasm binary is attached as a blob; metadata describes capability (emits/consumes) and skills for agent discovery.",
   "defs": {
     "main": {
       "type": "record",

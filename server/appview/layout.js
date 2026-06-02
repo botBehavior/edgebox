@@ -1,4 +1,4 @@
-// Layout reader. Source of truth is a com.linkbox.box.layout record in the
+// Layout reader. Source of truth is a com.edgebox.box.layout record in the
 // user's PDS; the AppView cache is the hot read path. Falls back to the
 // legacy data/layouts/{id}.json fixture for pre-atproto accounts.
 
@@ -18,7 +18,7 @@ function dataDir() {
 // Strips out atproto metadata (if any) and returns the layout shape the
 // codegen expects. Returns null on miss.
 export async function getLayoutForDid(did) {
-  const rec = await getRecord("com.linkbox.box.layout", did, "self");
+  const rec = await getRecord("com.edgebox.box.layout", did, "self");
   if (!rec) return null;
   return sanitizeLayout(rec);
 }

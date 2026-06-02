@@ -1,7 +1,7 @@
 {
   "lexicon": 1,
-  "id": "com.linkbox.matter.post",
-  "description": "A text post. Inert content that flows through the linkBox network; rendered by the viewer's local Views.",
+  "id": "com.edgebox.matter.post",
+  "description": "A text post. Inert content that flows through the edgeBox network; rendered by the viewer's local Views.",
   "defs": {
     "main": {
       "type": "record",

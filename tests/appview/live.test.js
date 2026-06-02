@@ -17,14 +17,14 @@ function stubListRecords(records, cursor = null) {
   return { status: 200, body: { records, cursor } };
 }
 
-test("liveMatterForDid fetches com.linkbox.matter.* and tags with type", async () => {
+test("liveMatterForDid fetches com.edgebox.matter.* and tags with type", async () => {
   await withFetchStub(
     {
       "fn:list": (url) => {
         if (!url.includes("listRecords")) return null;
-        if (url.includes("com.linkbox.matter.post")) {
+        if (url.includes("com.edgebox.matter.post")) {
           return stubListRecords([
-            { uri: `at://${DID}/com.linkbox.matter.post/r1`, cid: "c1",
+            { uri: `at://${DID}/com.edgebox.matter.post/r1`, cid: "c1",
               value: { content: "hello", createdAt: "2026-04-10T00:00:00Z" } },
           ]);
         }
@@ -73,7 +73,7 @@ test("liveFollowsForDid returns subject DIDs from both follow collections", asyn
             { value: { subject: BOB, createdAt: "2026-04-01T00:00:00Z" } },
           ]);
         }
-        if (url.includes("com.linkbox.graph.follow")) {
+        if (url.includes("com.edgebox.graph.follow")) {
           return stubListRecords([
             { value: { subject: "did:plc:carol", createdAt: "2026-04-02T00:00:00Z" } },
           ]);
@@ -93,9 +93,9 @@ test("liveProfilePostsForDid merges matter + bsky posts sorted descending", asyn
     {
       "fn:list": (url) => {
         if (!url.includes("listRecords")) return null;
-        if (url.includes("com.linkbox.matter.post")) {
+        if (url.includes("com.edgebox.matter.post")) {
           return stubListRecords([
-            { value: { content: "newer linkbox", createdAt: "2026-04-20T00:00:00Z" } },
+            { value: { content: "newer edgebox", createdAt: "2026-04-20T00:00:00Z" } },
           ]);
         }
         if (url.includes("app.bsky.feed.post")) {

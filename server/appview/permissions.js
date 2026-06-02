@@ -1,5 +1,5 @@
 // Permission checks for external agent API calls. Grants are records of type
-// com.linkbox.agent.permissionSet published by the page owner — each points
+// com.edgebox.agent.permissionSet published by the page owner — each points
 // to an agent's DID and declares the scopes that agent may invoke.
 //
 // Phase 13G uses a simplified transport (X-Agent-Did header). Phase 14 will
@@ -8,10 +8,10 @@
 
 import { listRecordsForDid } from "./cache.js";
 
-const AGENT_INVOKE_RPC = "rpc:com.linkbox.agent.invoke";
+const AGENT_INVOKE_RPC = "rpc:com.edgebox.agent.invoke";
 
 export async function listGrantsForOwner(ownerDid) {
-  return await listRecordsForDid("com.linkbox.agent.permissionSet", ownerDid);
+  return await listRecordsForDid("com.edgebox.agent.permissionSet", ownerDid);
 }
 
 // Finds the record whose record.agentDid matches the calling agent.

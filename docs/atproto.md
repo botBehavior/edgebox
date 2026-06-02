@@ -1,19 +1,19 @@
 # atproto integration
 
-linkBox is an atproto AppView. Canonical user data lives in each user's PDS as signed records; our server reads via the AppView cache with live-fetch fallback, writes on behalf of the user using their OAuth-ish session, and hydrates Bluesky posts through Bluesky's public AppView for counts and inline quotes.
+edgeBox is an atproto AppView. Canonical user data lives in each user's PDS as signed records; our server reads via the AppView cache with live-fetch fallback, writes on behalf of the user using their OAuth-ish session, and hydrates Bluesky posts through Bluesky's public AppView for counts and inline quotes.
 
-Phases 13A–G shipped the migration. See `C:\Users\carte\.claude\plans\merry-questing-scone.md` for the phase plan; 13H (test harness migration + legacy deletion) is still pending.
+The migration to AT Protocol shipped across several phases; test-harness migration and final legacy cleanup are in progress.
 
 ## Directory map
 
 ```
-lexicons/com/linkbox/          # canonical schemas we authored
-  profile.json                 # linkBox-specific profile extensions (links, accent)
+lexicons/com/edgebox/          # canonical schemas we authored
+  profile.json                 # edgeBox-specific profile extensions (links, accent)
   box/layout.json              # grid layout spec record
   actor/manifest.json          # installed actors (viewer-owned)
   actor/publication.json       # actor published by an author
   matter/{post,track,image,game}.json
-  graph/follow.json            # linkBox-specific follow (complements app.bsky.graph.follow)
+  graph/follow.json            # edgeBox-specific follow (complements app.bsky.graph.follow)
   agent/permissionSet.json     # external-agent grant
 
 server/atproto/
@@ -30,7 +30,7 @@ server/appview/
   compile_queue.js # debounced per-DID compile queue
   feed.js          # builds feed from cache (when populated)
   live.js          # live XRPC fallback for feed + profile (no firehose needed)
-  normalize.js     # translates atproto records → linkBox Post schema
+  normalize.js     # translates atproto records → edgeBox Post schema
   layout.js, matter.js, marketplace.js, permissions.js
 
 server/oauth.js    # handle+app-password login against user's PDS (Phase 13G → DPoP)
@@ -41,7 +41,7 @@ Data paths:
 
 - `data/appview/sessions/{uuid}.json` — active sessions (DID, handle, accessJwt, refreshJwt, pdsUrl)
 - `data/appview/index/records/{collection}/{did-encoded}/{rkey}.json` — cached records
-- `data/appview/index/profiles/{did-encoded}.json` — merged profile view (Bluesky + linkBox profile)
+- `data/appview/index/profiles/{did-encoded}.json` — merged profile view (Bluesky + edgeBox profile)
 - `data/appview/index/handles.json` — handle → DID mapping
 - `data/appview/boxes/{did-encoded}/box.wasm` — compiled Box binary (derived artifact, AppView-owned)
 
@@ -94,9 +94,9 @@ All require session; each wraps `server/atproto/writes.js::putRecordForSession` 
 
 | Method Path | Writes |
 |---|---|
-| POST `/@handle/edit` | `com.linkbox.box.layout` (self) → triggers compile |
-| POST `/api/matter` | `com.linkbox.matter.{post,track,image,game}` (by `type`) |
-| POST `/api/subscribe` / `/api/unsubscribe` | `com.linkbox.graph.follow` create/delete |
+| POST `/@handle/edit` | `com.edgebox.box.layout` (self) → triggers compile |
+| POST `/api/matter` | `com.edgebox.matter.{post,track,image,game}` (by `type`) |
+| POST `/api/subscribe` / `/api/unsubscribe` | `com.edgebox.graph.follow` create/delete |
 | POST `/api/interact/like` | `app.bsky.feed.like` |
 | POST `/api/interact/unlike` | delete by rkey |
 | POST `/api/interact/repost` | `app.bsky.feed.repost` |
@@ -149,7 +149,7 @@ Matter-type Views additionally need the relevant live fetcher in `server/appview
 ## Deploy notes
 
 - First deploy after a pull needs `npm install` (dependencies exist now)
-- `systemctl restart linkbox` (the service is named `linkbox` on the server; `edgebox` is not deployed)
+- Restart the systemd service after deploying.
 - Existing sessions reset on restart (file-backed); users re-log-in once
 - Jetstream stays off unless `JETSTREAM=1` is set and Node is 22+
 - `INVITE_CODE` env var is a no-op now (atproto PDS is the account source)

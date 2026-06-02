@@ -15,18 +15,18 @@ const ROOT_DIR = join(__dirname, "..", "..");
 
 function cacheDir() {
   const data = process.env.DATA_DIR || join(ROOT_DIR, "data");
-  return join(data, "appview", "index", "records", "com.linkbox.actor.publication");
+  return join(data, "appview", "index", "records", "com.edgebox.actor.publication");
 }
 
 // All publications under a single DID.
 export async function listPublicationsForDid(authorDid) {
-  const items = await listRecordsForDid("com.linkbox.actor.publication", authorDid);
+  const items = await listRecordsForDid("com.edgebox.actor.publication", authorDid);
   return items.map((i) => ({ ...i.record, rkey: i.rkey, author: authorDid }));
 }
 
 // The set of actors installed by a given DID (read from their manifest record).
 export async function getInstalledActorsForDid(did) {
-  const rec = await getRecord("com.linkbox.actor.manifest", did, "self");
+  const rec = await getRecord("com.edgebox.actor.manifest", did, "self");
   if (!rec || !Array.isArray(rec.actors)) return [];
   return rec.actors;
 }

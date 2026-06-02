@@ -132,18 +132,18 @@ export class JetstreamClient {
   }
 }
 
-// Collections the linkBox AppView cares about. Used by the indexer.
-export const LINKBOX_COLLECTIONS = [
-  'com.linkbox.profile',
-  'com.linkbox.box.layout',
-  'com.linkbox.actor.manifest',
-  'com.linkbox.actor.publication',
-  'com.linkbox.matter.post',
-  'com.linkbox.matter.track',
-  'com.linkbox.matter.image',
-  'com.linkbox.matter.game',
-  'com.linkbox.graph.follow',
-  'com.linkbox.agent.permissionSet',
+// Collections the edgeBox AppView cares about. Used by the indexer.
+export const EDGEBOX_COLLECTIONS = [
+  'com.edgebox.profile',
+  'com.edgebox.box.layout',
+  'com.edgebox.actor.manifest',
+  'com.edgebox.actor.publication',
+  'com.edgebox.matter.post',
+  'com.edgebox.matter.track',
+  'com.edgebox.matter.image',
+  'com.edgebox.matter.game',
+  'com.edgebox.graph.follow',
+  'com.edgebox.agent.permissionSet',
   'app.bsky.actor.profile',
   'app.bsky.graph.follow',
 ];

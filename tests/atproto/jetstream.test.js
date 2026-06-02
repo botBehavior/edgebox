@@ -1,57 +1,57 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { JetstreamClient, LINKBOX_COLLECTIONS } from "../../server/atproto/jetstream.js";
+import { JetstreamClient, EDGEBOX_COLLECTIONS } from "../../server/atproto/jetstream.js";
 
-test("LINKBOX_COLLECTIONS covers our lexicons + reused bsky ones", () => {
-  // Sanity: contains all com.linkbox.* we care about.
+test("EDGEBOX_COLLECTIONS covers our lexicons + reused bsky ones", () => {
+  // Sanity: contains all com.edgebox.* we care about.
   const required = [
-    "com.linkbox.profile",
-    "com.linkbox.box.layout",
-    "com.linkbox.actor.manifest",
-    "com.linkbox.actor.publication",
-    "com.linkbox.matter.post",
-    "com.linkbox.matter.track",
-    "com.linkbox.matter.image",
-    "com.linkbox.matter.game",
-    "com.linkbox.graph.follow",
-    "com.linkbox.agent.permissionSet",
+    "com.edgebox.profile",
+    "com.edgebox.box.layout",
+    "com.edgebox.actor.manifest",
+    "com.edgebox.actor.publication",
+    "com.edgebox.matter.post",
+    "com.edgebox.matter.track",
+    "com.edgebox.matter.image",
+    "com.edgebox.matter.game",
+    "com.edgebox.graph.follow",
+    "com.edgebox.agent.permissionSet",
     "app.bsky.actor.profile",
     "app.bsky.graph.follow",
   ];
   for (const nsid of required) {
-    assert.ok(LINKBOX_COLLECTIONS.includes(nsid), `missing ${nsid}`);
+    assert.ok(EDGEBOX_COLLECTIONS.includes(nsid), `missing ${nsid}`);
   }
 });
 
 test("JetstreamClient: instantiation + config", () => {
   const client = new JetstreamClient({
     endpoint: "wss://example/subscribe",
-    wantedCollections: ["com.linkbox.matter.post"],
+    wantedCollections: ["com.edgebox.matter.post"],
   });
   assert.equal(client.endpoint, "wss://example/subscribe");
-  assert.deepEqual(client.wantedCollections, ["com.linkbox.matter.post"]);
+  assert.deepEqual(client.wantedCollections, ["com.edgebox.matter.post"]);
   assert.equal(client.stopped, false);
 });
 
 test("JetstreamClient.on registers and returns an unsubscribe function", () => {
   const client = new JetstreamClient();
   const handler = () => {};
-  const unsub = client.on("com.linkbox.matter.post", handler);
-  assert.equal(client.handlers.get("com.linkbox.matter.post").size, 1);
+  const unsub = client.on("com.edgebox.matter.post", handler);
+  assert.equal(client.handlers.get("com.edgebox.matter.post").size, 1);
   unsub();
-  assert.equal(client.handlers.get("com.linkbox.matter.post").size, 0);
+  assert.equal(client.handlers.get("com.edgebox.matter.post").size, 0);
 });
 
 test("_dispatch routes commit events to the right handler", () => {
   const client = new JetstreamClient();
   let received = null;
-  client.on("com.linkbox.matter.post", (evt) => { received = evt; });
+  client.on("com.edgebox.matter.post", (evt) => { received = evt; });
   client._dispatch({
     kind: "commit",
     did: "did:plc:abc",
     time_us: 12345,
     commit: {
-      collection: "com.linkbox.matter.post",
+      collection: "com.edgebox.matter.post",
       rkey: "tid-xyz",
       operation: "create",
       record: { text: "hi" },
@@ -69,7 +69,7 @@ test("_dispatch routes commit events to the right handler", () => {
 test("_dispatch does NOT call handlers for other collections", () => {
   const client = new JetstreamClient();
   let called = false;
-  client.on("com.linkbox.matter.post", () => { called = true; });
+  client.on("com.edgebox.matter.post", () => { called = true; });
   client._dispatch({
     kind: "commit",
     did: "did:plc:abc",

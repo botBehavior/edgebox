@@ -14,11 +14,11 @@ const OWNER = "did:plc:alice";
 const AGENT = "did:plc:claudebot";
 const OTHER_AGENT = "did:plc:randobot";
 
-test("listGrantsForOwner returns com.linkbox.agent.permissionSet records", async () => {
+test("listGrantsForOwner returns com.edgebox.agent.permissionSet records", async () => {
   await withTempDataDir(async () => {
-    await putRecord("com.linkbox.agent.permissionSet", OWNER, AGENT, {
+    await putRecord("com.edgebox.agent.permissionSet", OWNER, AGENT, {
       agentDid: AGENT,
-      scopes: ["rpc:com.linkbox.agent.invoke?actorId=ai-chat"],
+      scopes: ["rpc:com.edgebox.agent.invoke?actorId=ai-chat"],
       grantedAt: "2026-04-01T00:00:00Z",
     });
     const grants = await listGrantsForOwner(OWNER);
@@ -29,9 +29,9 @@ test("listGrantsForOwner returns com.linkbox.agent.permissionSet records", async
 
 test("findGrantForAgent returns the matching grant or null", async () => {
   await withTempDataDir(async () => {
-    await putRecord("com.linkbox.agent.permissionSet", OWNER, AGENT, {
+    await putRecord("com.edgebox.agent.permissionSet", OWNER, AGENT, {
       agentDid: AGENT,
-      scopes: ["rpc:com.linkbox.agent.invoke"],
+      scopes: ["rpc:com.edgebox.agent.invoke"],
       grantedAt: "2026-04-01T00:00:00Z",
     });
     const hit = await findGrantForAgent(OWNER, AGENT);
@@ -60,41 +60,41 @@ test("isGrantValid without expiresAt is always valid", () => {
 
 test("scopeCovers: exact match", () => {
   assert.equal(
-    scopeCovers("rpc:com.linkbox.agent.invoke?actorId=ai-chat", "rpc:com.linkbox.agent.invoke?actorId=ai-chat"),
+    scopeCovers("rpc:com.edgebox.agent.invoke?actorId=ai-chat", "rpc:com.edgebox.agent.invoke?actorId=ai-chat"),
     true,
   );
 });
 
 test("scopeCovers: wildcard actor matches any actorId", () => {
   assert.equal(
-    scopeCovers("rpc:com.linkbox.agent.invoke", "rpc:com.linkbox.agent.invoke?actorId=anything"),
+    scopeCovers("rpc:com.edgebox.agent.invoke", "rpc:com.edgebox.agent.invoke?actorId=anything"),
     true,
   );
 });
 
 test("scopeCovers: * wildcard covers everything", () => {
-  assert.equal(scopeCovers("*", "rpc:com.linkbox.agent.invoke?actorId=whatever"), true);
+  assert.equal(scopeCovers("*", "rpc:com.edgebox.agent.invoke?actorId=whatever"), true);
 });
 
 test("scopeCovers: mismatched actorId is not covered", () => {
   assert.equal(
-    scopeCovers("rpc:com.linkbox.agent.invoke?actorId=ai-chat", "rpc:com.linkbox.agent.invoke?actorId=tictactoe"),
+    scopeCovers("rpc:com.edgebox.agent.invoke?actorId=ai-chat", "rpc:com.edgebox.agent.invoke?actorId=tictactoe"),
     false,
   );
 });
 
 test("scopeCovers: different RPC methods don't match", () => {
   assert.equal(
-    scopeCovers("rpc:com.linkbox.agent.invoke", "rpc:com.linkbox.other.method"),
+    scopeCovers("rpc:com.edgebox.agent.invoke", "rpc:com.edgebox.other.method"),
     false,
   );
 });
 
 test("checkAgentCanInvoke: grant with matching scope passes", async () => {
   await withTempDataDir(async () => {
-    await putRecord("com.linkbox.agent.permissionSet", OWNER, AGENT, {
+    await putRecord("com.edgebox.agent.permissionSet", OWNER, AGENT, {
       agentDid: AGENT,
-      scopes: ["rpc:com.linkbox.agent.invoke?actorId=ai-chat"],
+      scopes: ["rpc:com.edgebox.agent.invoke?actorId=ai-chat"],
       grantedAt: "2026-04-01T00:00:00Z",
     });
     const result = await checkAgentCanInvoke({ ownerDid: OWNER, agentDid: AGENT, actorId: "ai-chat" });
@@ -112,9 +112,9 @@ test("checkAgentCanInvoke: no grant for this agent denies", async () => {
 
 test("checkAgentCanInvoke: grant for a different actorId denies", async () => {
   await withTempDataDir(async () => {
-    await putRecord("com.linkbox.agent.permissionSet", OWNER, AGENT, {
+    await putRecord("com.edgebox.agent.permissionSet", OWNER, AGENT, {
       agentDid: AGENT,
-      scopes: ["rpc:com.linkbox.agent.invoke?actorId=tictactoe"],
+      scopes: ["rpc:com.edgebox.agent.invoke?actorId=tictactoe"],
       grantedAt: "2026-04-01T00:00:00Z",
     });
     const result = await checkAgentCanInvoke({ ownerDid: OWNER, agentDid: AGENT, actorId: "ai-chat" });
@@ -125,7 +125,7 @@ test("checkAgentCanInvoke: grant for a different actorId denies", async () => {
 
 test("checkAgentCanInvoke: expired grant denies", async () => {
   await withTempDataDir(async () => {
-    await putRecord("com.linkbox.agent.permissionSet", OWNER, AGENT, {
+    await putRecord("com.edgebox.agent.permissionSet", OWNER, AGENT, {
       agentDid: AGENT,
       scopes: ["rpc:*"],
       grantedAt: "2026-01-01T00:00:00Z",

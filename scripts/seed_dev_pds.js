@@ -1,7 +1,7 @@
 #!/usr/bin/env node
-// Seeds the local dev PDS with linkBox test fixtures.
+// Seeds the local dev PDS with edgeBox test fixtures.
 // Creates DIDs for alice/dist/govspiders/claude_agent, then writes an
-// initial app.bsky.actor.profile + com.linkbox.box.layout record for each.
+// initial app.bsky.actor.profile + com.edgebox.box.layout record for each.
 //
 // Usage:
 //   bash deploy/dev-pds/up.sh          # start PDS first
@@ -18,12 +18,12 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(__dirname, '..');
 
 const PDS_URL = process.env.PDS_URL || 'http://localhost:2583';
-const ACCOUNT_PASSWORD = 'linkbox-dev-password';
+const ACCOUNT_PASSWORD = 'edgebox-dev-password';
 
 const FIXTURES = [
   {
     handle: 'alice.test',
-    email: 'alice@linkbox.test',
+    email: 'alice@edgebox.test',
     displayName: 'Alice Johnson',
     description: 'Designer, developer, and digital creator. Building things that matter.',
     links: [
@@ -33,21 +33,21 @@ const FIXTURES = [
   },
   {
     handle: 'dist.test',
-    email: 'dist@linkbox.test',
+    email: 'dist@edgebox.test',
     displayName: 'dist',
     description: 'Platform distribution account — seeds built-in actors.',
     links: [],
   },
   {
     handle: 'govspiders.test',
-    email: 'govspiders@linkbox.test',
+    email: 'govspiders@edgebox.test',
     displayName: 'govspiders',
     description: 'Test fixture account.',
     links: [],
   },
   {
     handle: 'claude-agent.test',
-    email: 'claude-agent@linkbox.test',
+    email: 'claude-agent@edgebox.test',
     displayName: 'claude_agent',
     description: 'External agent fixture.',
     links: [],
@@ -116,27 +116,27 @@ async function seedFixture(fixture) {
     },
   }).catch((err) => console.warn(`    profile write failed: ${err.message}`));
 
-  // com.linkbox.profile — link list.
+  // com.edgebox.profile — link list.
   if (fixture.links && fixture.links.length) {
     await agent.api.com.atproto.repo.putRecord({
       repo: agent.session.did,
-      collection: 'com.linkbox.profile',
+      collection: 'com.edgebox.profile',
       rkey: 'self',
       record: {
-        $type: 'com.linkbox.profile',
+        $type: 'com.edgebox.profile',
         links: fixture.links,
         updatedAt: new Date().toISOString(),
       },
-    }).catch((err) => console.warn(`    linkbox.profile write failed: ${err.message}`));
+    }).catch((err) => console.warn(`    edgebox.profile write failed: ${err.message}`));
   }
 
-  // com.linkbox.box.layout — empty layout stub.
+  // com.edgebox.box.layout — empty layout stub.
   await agent.api.com.atproto.repo.putRecord({
     repo: agent.session.did,
-    collection: 'com.linkbox.box.layout',
+    collection: 'com.edgebox.box.layout',
     rkey: 'self',
     record: {
-      $type: 'com.linkbox.box.layout',
+      $type: 'com.edgebox.box.layout',
       ...DEFAULT_LAYOUT,
       updatedAt: new Date().toISOString(),
     },

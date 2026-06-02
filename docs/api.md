@@ -1,4 +1,4 @@
-# linkBox API Reference
+# edgeBox API Reference
 
 All JSON APIs return `{ ok: true, ... }` on success and `{ ok: false, error: "message" }` on failure.
 

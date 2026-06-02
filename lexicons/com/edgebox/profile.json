@@ -1,7 +1,7 @@
 {
   "lexicon": 1,
-  "id": "com.linkbox.profile",
-  "description": "linkBox-specific profile extensions on top of app.bsky.actor.profile. Holds the link list and presentation-layer customizations that don't fit Bluesky's profile record.",
+  "id": "com.edgebox.profile",
+  "description": "edgeBox-specific profile extensions on top of app.bsky.actor.profile. Holds the link list and presentation-layer customizations that don't fit Bluesky's profile record.",
   "defs": {
     "main": {
       "type": "record",

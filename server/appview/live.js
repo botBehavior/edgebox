@@ -1,7 +1,7 @@
 // Live XRPC reads against PDSes, used when the AppView cache is cold (e.g.
 // Jetstream consumer not running, or records newer than the current cursor).
 // These do un-authenticated public reads — every record we fetch here is
-// atproto-public by nature (profile/feed/graph/linkbox-matter).
+// atproto-public by nature (profile/feed/graph/edgebox-matter).
 //
 // The feed path is O(follows) XRPC calls which is fine at small scale; the
 // Jetstream-backed cache (server/atproto/indexer.js) is what eventually
@@ -10,18 +10,18 @@
 import { listRecords, resolveIdentity, getRecord } from "../atproto/client.js";
 import { hydratePostViews, listReposts, getAuthorFeed } from "../atproto/bsky.js";
 import { MATTER_COLLECTIONS } from "./matter.js";
-import { normalizeBlueskyPost, normalizeLinkboxPost } from "./normalize.js";
+import { normalizeBlueskyPost, normalizeEdgeboxPost } from "./normalize.js";
 import { getProfileView, putProfileView } from "./cache.js";
 
 // Collections we pull for a user's own profile timeline.
-const LINKBOX_MATTER_POST = "com.linkbox.matter.post";
+const EDGEBOX_MATTER_POST = "com.edgebox.matter.post";
 const BSKY_FEED_POST = "app.bsky.feed.post";
 const BSKY_FOLLOW = "app.bsky.graph.follow";
-const LINKBOX_FOLLOW = "com.linkbox.graph.follow";
+const EDGEBOX_FOLLOW = "com.edgebox.graph.follow";
 
 // --- low-level fetchers ------------------------------------------------------
 
-// Fetch linkBox matter records for a DID, across all matter types.
+// Fetch edgeBox matter records for a DID, across all matter types.
 // Tagged items: { did, collection, matterType, rkey, record, createdAt }
 export async function liveMatterForDid(pdsUrl, did, { limit = 50 } = {}) {
   const out = [];
@@ -31,7 +31,7 @@ export async function liveMatterForDid(pdsUrl, did, { limit = 50 } = {}) {
       out.push({
         did,
         collection,
-        matterType: collection.replace("com.linkbox.matter.", ""),
+        matterType: collection.replace("com.edgebox.matter.", ""),
         rkey: rkeyFromUri(r.uri),
         record: r.value,
         createdAt: r.value?.createdAt || "",
@@ -43,7 +43,7 @@ export async function liveMatterForDid(pdsUrl, did, { limit = 50 } = {}) {
 }
 
 // Bluesky posts normalized into the matter-ish shape so downstream
-// renderers treat them uniformly with linkBox posts. Preserves facets and
+// renderers treat them uniformly with edgeBox posts. Preserves facets and
 // embeds so rich rendering works in the Wasm Views. When `hydrations` is
 // supplied (Map<uri, postView>) counts/viewer-state/inline-quotes are applied.
 export async function liveBlueskyPostsForDid(pdsUrl, did, { limit = 25, author = null, hydrations = null } = {}) {
@@ -67,7 +67,7 @@ export async function liveBlueskyPostsForDid(pdsUrl, did, { limit = 25, author =
 // Returns a Set of DIDs the user follows (union of both graphs).
 export async function liveFollowsForDid(pdsUrl, did, { limit = 100 } = {}) {
   const subjects = new Set();
-  for (const collection of [BSKY_FOLLOW, LINKBOX_FOLLOW]) {
+  for (const collection of [BSKY_FOLLOW, EDGEBOX_FOLLOW]) {
     const { records } = await listRecords(pdsUrl, did, collection, { limit });
     for (const r of records) {
       const subject = r.value?.subject;
@@ -79,7 +79,7 @@ export async function liveFollowsForDid(pdsUrl, did, { limit = 100 } = {}) {
 
 // --- higher-level composers -------------------------------------------------
 
-// All posts (linkBox + Bluesky) authored by a DID, ready to drop into
+// All posts (edgeBox + Bluesky) authored by a DID, ready to drop into
 // the FeedBox/Box input as `posts`. Sorted descending by createdAt.
 // Preserves structured fields (facets, embeds, author), hydrates
 // Bluesky posts with counts + inline quotes via the AppView.
@@ -100,8 +100,8 @@ export async function liveProfilePostsForDid(pdsUrl, did, { limit = 20, author =
 
   const merged = [
     ...matter.map((m) =>
-      m.collection === "com.linkbox.matter.post"
-        ? normalizeLinkboxPost(m.record, { author })
+      m.collection === "com.edgebox.matter.post"
+        ? normalizeEdgeboxPost(m.record, { author })
         : {
             title: m.record?.title || `[${m.matterType}]`,
             content: m.record?.content || m.record?.description || m.record?.summary || "",

@@ -1,7 +1,7 @@
 // Debounced per-DID compile queue. Rapid edits collapse into a single
 // compile; in-flight compiles get a follow-up run if new work arrives.
 //
-// Not a general-purpose job scheduler — keeps linkBox's compile pipeline
+// Not a general-purpose job scheduler — keeps edgeBox's compile pipeline
 // responsive to firehose bursts without drowning the server.
 
 export function createCompileQueue({ compile, debounceMs = 200, logger = console } = {}) {

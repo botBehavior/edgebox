@@ -873,7 +873,7 @@ fn compose_prompt(state: &State) -> String {
 
     // Platform grounding: who/where the agent is, and what it has access to.
     prompt.push_str(&format!(
-        "You are the autonomous agent running on @{}'s linkBox page. linkBox is a \
+        "You are the autonomous agent running on @{}'s edgeBox page. edgeBox is a \
          federated social platform on atproto where each user's page is their own \
          program. The user ({}) is chatting with you through an AI Chat surface on \
          this page. Be a helpful personal assistant: answer directly, use the \

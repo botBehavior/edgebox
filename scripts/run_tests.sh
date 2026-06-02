@@ -19,7 +19,7 @@ run_test() {
   fi
 }
 
-echo "=== linkBox Full Test Suite ==="
+echo "=== edgeBox Full Test Suite ==="
 
 # =============================================================================
 # Phase 13: atproto Unit Tests (Tier 1)

@@ -26,34 +26,34 @@ test("encodeDid is reversible-safe", () => {
 
 test("putRecord + getRecord round-trip", async () => {
   await withTempDataDir(async () => {
-    const record = { $type: "com.linkbox.matter.post", content: "hi", createdAt: "2026-04-18T00:00:00Z" };
-    await putRecord("com.linkbox.matter.post", TEST_DID, "abc123", record);
-    const read = await getRecord("com.linkbox.matter.post", TEST_DID, "abc123");
+    const record = { $type: "com.edgebox.matter.post", content: "hi", createdAt: "2026-04-18T00:00:00Z" };
+    await putRecord("com.edgebox.matter.post", TEST_DID, "abc123", record);
+    const read = await getRecord("com.edgebox.matter.post", TEST_DID, "abc123");
     assert.deepEqual(read, record);
   });
 });
 
 test("getRecord returns null on miss", async () => {
   await withTempDataDir(async () => {
-    const read = await getRecord("com.linkbox.matter.post", TEST_DID, "missing");
+    const read = await getRecord("com.edgebox.matter.post", TEST_DID, "missing");
     assert.equal(read, null);
   });
 });
 
 test("deleteRecord removes a stored record", async () => {
   await withTempDataDir(async () => {
-    await putRecord("com.linkbox.matter.post", TEST_DID, "abc", { x: 1 });
-    await deleteRecord("com.linkbox.matter.post", TEST_DID, "abc");
-    assert.equal(await getRecord("com.linkbox.matter.post", TEST_DID, "abc"), null);
+    await putRecord("com.edgebox.matter.post", TEST_DID, "abc", { x: 1 });
+    await deleteRecord("com.edgebox.matter.post", TEST_DID, "abc");
+    assert.equal(await getRecord("com.edgebox.matter.post", TEST_DID, "abc"), null);
   });
 });
 
 test("listRecordsForDid returns all rkeys under that DID/collection", async () => {
   await withTempDataDir(async () => {
-    await putRecord("com.linkbox.matter.post", TEST_DID, "r1", { content: "a" });
-    await putRecord("com.linkbox.matter.post", TEST_DID, "r2", { content: "b" });
-    await putRecord("com.linkbox.matter.post", TEST_DID_2, "r3", { content: "other" });
-    const mine = await listRecordsForDid("com.linkbox.matter.post", TEST_DID);
+    await putRecord("com.edgebox.matter.post", TEST_DID, "r1", { content: "a" });
+    await putRecord("com.edgebox.matter.post", TEST_DID, "r2", { content: "b" });
+    await putRecord("com.edgebox.matter.post", TEST_DID_2, "r3", { content: "other" });
+    const mine = await listRecordsForDid("com.edgebox.matter.post", TEST_DID);
     const rkeys = mine.map((r) => r.rkey).sort();
     assert.deepEqual(rkeys, ["r1", "r2"]);
   });
@@ -81,14 +81,14 @@ test("putProfileView + getProfileView round-trip", async () => {
   });
 });
 
-test("rebuildProfileView merges bsky and linkbox profile records", async () => {
+test("rebuildProfileView merges bsky and edgebox profile records", async () => {
   await withTempDataDir(async () => {
     await putRecord("app.bsky.actor.profile", TEST_DID, "self", {
       displayName: "Alice J",
       description: "hi there",
       avatar: { $type: "blob", ref: { $link: "bafy..." }, mimeType: "image/png", size: 1234 },
     });
-    await putRecord("com.linkbox.profile", TEST_DID, "self", {
+    await putRecord("com.edgebox.profile", TEST_DID, "self", {
       links: [{ label: "Site", url: "https://example.com" }],
       accentColor: "#ff6600",
     });

@@ -13,7 +13,7 @@ OUTPUT_WASM="${2:-$ROOT_DIR/runner/box.wasm}"
 # Derive the package name from Cargo.toml to find the output wasm filename
 PKG_NAME=$(grep '^name' "$BOX_DIR/Cargo.toml" | head -1 | sed 's/name = "\(.*\)"/\1/' | tr '-' '_')
 
-echo "=== linkBox build pipeline ==="
+echo "=== edgeBox build pipeline ==="
 
 # Check prerequisites
 bash "$SCRIPT_DIR/check_prereqs.sh"

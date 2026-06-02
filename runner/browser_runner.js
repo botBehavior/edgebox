@@ -223,10 +223,10 @@ async function initActors(container) {
   const deferredCommands = []; // Commands deferred until all actors loaded
 
   if (mounts.length === 0) {
-    console.info("[linkbox] initActors: no actor mounts found on this page. " +
+    console.info("[edgebox] initActors: no actor mounts found on this page. " +
       "If you expected an actor, add it to your layout via /@handle/edit.");
   } else {
-    console.info(`[linkbox] initActors: ${mounts.length} mount(s) found:`,
+    console.info(`[edgebox] initActors: ${mounts.length} mount(s) found:`,
       Array.from(mounts).map((el) => ({
         actorId: el.getAttribute("data-actor"),
         user: el.getAttribute("data-actor-user"),
@@ -239,7 +239,7 @@ async function initActors(container) {
     const user = el.getAttribute("data-actor-user") || "";
 
     if (!actorId || !user) {
-      console.warn(`[linkbox] skipping actor mount — missing id or user`, { actorId, user });
+      console.warn(`[edgebox] skipping actor mount — missing id or user`, { actorId, user });
       continue;
     }
 
@@ -309,7 +309,7 @@ async function initActors(container) {
       const wasmUrl = `/box-assets/${user}/actors/${actorId}.wasm`;
       const resp = await fetch(wasmUrl);
       if (!resp.ok) {
-        console.warn(`[linkbox] actor wasm fetch failed`, { actorId, user, wasmUrl, status: resp.status });
+        console.warn(`[edgebox] actor wasm fetch failed`, { actorId, user, wasmUrl, status: resp.status });
         el.innerHTML = `<div style="color:#dc2626;font-size:0.85rem;padding:0.5rem">Actor "${actorId}" failed to load (HTTP ${resp.status} from ${wasmUrl})</div>`;
         continue;
       }
@@ -324,7 +324,7 @@ async function initActors(container) {
       // suppressed.
       const trimmed = (result.html || "").replace(/<div><\/div>/g, "").trim();
       if (trimmed.length === 0) {
-        console.info(`[linkbox] actor "${actorId}" rendered empty content. ` +
+        console.info(`[edgebox] actor "${actorId}" rendered empty content. ` +
           `For agent-core this usually means is_owner is false — config.username=${JSON.stringify(config.username)}, config.pageOwner=${JSON.stringify(config.pageOwner)}.`);
       }
 

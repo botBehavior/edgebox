@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   normalizeBlueskyPost,
-  normalizeLinkboxPost,
+  normalizeEdgeboxPost,
 } from "../../server/appview/normalize.js";
 
 const CREATED = "2026-04-10T00:00:00Z";
@@ -50,15 +50,15 @@ test("normalizeBlueskyPost: mention facet carries did", () => {
 
 test("normalizeBlueskyPost: tag facet carries tag", () => {
   const p = normalizeBlueskyPost({
-    text: "about #linkbox today",
+    text: "about #edgebox today",
     createdAt: CREATED,
     facets: [{
       index: { byteStart: 6, byteEnd: 14 },
-      features: [{ $type: "app.bsky.richtext.facet#tag", tag: "linkbox" }],
+      features: [{ $type: "app.bsky.richtext.facet#tag", tag: "edgebox" }],
     }],
   });
   assert.equal(p.facets[0].type, "tag");
-  assert.equal(p.facets[0].tag, "linkbox");
+  assert.equal(p.facets[0].tag, "edgebox");
 });
 
 test("normalizeBlueskyPost: image embed is unpacked", () => {
@@ -179,9 +179,9 @@ test("normalizeBlueskyPost: no hydration keeps counts at zero and no uri", () =>
   assert.equal(p.uri, null);
 });
 
-test("normalizeLinkboxPost: passes through structured fields", () => {
-  const p = normalizeLinkboxPost({
-    $type: "com.linkbox.matter.post",
+test("normalizeEdgeboxPost: passes through structured fields", () => {
+  const p = normalizeEdgeboxPost({
+    $type: "com.edgebox.matter.post",
     title: "My Post",
     content: "The body",
     createdAt: CREATED,

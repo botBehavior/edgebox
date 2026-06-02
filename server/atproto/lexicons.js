@@ -1,8 +1,8 @@
-// Serves the linkBox lexicon JSON documents. Lets tools discover schemas by
-// NSID (e.g. curl https://linkbox.com/xrpc/com.linkbox.matter.post).
+// Serves the edgeBox lexicon JSON documents. Lets tools discover schemas by
+// NSID (e.g. curl https://edgebox.com/xrpc/com.edgebox.matter.post).
 //
-// Lexicon authority for com.linkbox.* is published via DNS TXT on
-// _lexicon.com.linkbox.* — these files are the schema sources.
+// Lexicon authority for com.edgebox.* is published via DNS TXT on
+// _lexicon.com.edgebox.* — these files are the schema sources.
 
 import { readFile, readdir } from 'node:fs/promises';
 import path from 'node:path';
@@ -45,7 +45,7 @@ async function walk(dir, map) {
   }
 }
 
-// List all known linkBox NSIDs.
+// List all known edgeBox NSIDs.
 export async function listLexiconIds() {
   const map = await loadLexicons();
   return Array.from(map.keys()).sort();

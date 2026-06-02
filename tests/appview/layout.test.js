@@ -19,9 +19,9 @@ const SAMPLE_LAYOUT = {
   ],
 };
 
-test("getLayoutForDid reads the cached com.linkbox.box.layout record", async () => {
+test("getLayoutForDid reads the cached com.edgebox.box.layout record", async () => {
   await withTempDataDir(async () => {
-    await putRecord("com.linkbox.box.layout", DID, "self", SAMPLE_LAYOUT);
+    await putRecord("com.edgebox.box.layout", DID, "self", SAMPLE_LAYOUT);
     const layout = await getLayoutForDid(DID);
     assert.deepEqual(layout, SAMPLE_LAYOUT);
   });
@@ -41,7 +41,7 @@ test("getLayoutForIdentifier resolves handle via handle cache", async () => {
       join(dir, "appview", "index", "handles.json"),
       JSON.stringify({ "alice.test": DID }),
     );
-    await putRecord("com.linkbox.box.layout", DID, "self", SAMPLE_LAYOUT);
+    await putRecord("com.edgebox.box.layout", DID, "self", SAMPLE_LAYOUT);
 
     const layout = await getLayoutForIdentifier("alice.test");
     assert.deepEqual(layout, SAMPLE_LAYOUT);

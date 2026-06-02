@@ -461,7 +461,7 @@ fn compose_prompt(state: &State) -> String {
 
     // System instructions
     prompt.push_str(&format!(
-        "You are an agent on @{}'s linkBox page. Think step by step, then act.\n\n",
+        "You are an agent on @{}'s edgeBox page. Think step by step, then act.\n\n",
         state.page_owner
     ));
 

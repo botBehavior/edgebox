@@ -1,14 +1,14 @@
 /**
- * linkBox App Shell — SPA router + persistent services.
+ * edgeBox App Shell — SPA router + persistent services.
  * Loaded once, persists across navigation.
  * Intercepts link clicks, swaps page content without full reload.
  * Hosts platform services (presence, P2P pool) that survive navigation.
  */
 
 // --- Persistent Services (added in Phase 7B+) ---
-// window.__linkbox will be populated with services as they're built
+// window.__edgebox will be populated with services as they're built
 
-window.__linkbox = window.__linkbox || {};
+window.__edgebox = window.__edgebox || {};
 
 // --- SPA Router ---
 
@@ -410,9 +410,9 @@ async function handleSeedRequest(msg, myUsername) {
 
 // --- Distribution Pool (requesting actors from seeders) ---
 
-window.__linkbox = window.__linkbox || {};
+window.__edgebox = window.__edgebox || {};
 
-window.__linkbox.requestActor = async function(actorId, author, seederList) {
+window.__edgebox.requestActor = async function(actorId, author, seederList) {
   if (!seederList || seederList.length === 0) return { ok: false, error: "No seeders available" };
 
   for (const seeder of seederList) {
@@ -576,7 +576,7 @@ async function requestFromSeeder(actorId, author, seeder) {
   });
 }
 
-window.__linkbox.getCatalog = function() {
+window.__edgebox.getCatalog = function() {
   return _liveCatalog;
 };
 

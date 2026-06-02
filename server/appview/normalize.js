@@ -1,4 +1,4 @@
-// Translate atproto records into the linkBox Host API v1 Post shape.
+// Translate atproto records into the edgeBox Host API v1 Post shape.
 // Extends v1 additively with optional `facets`, `embeds`, `author` fields.
 //
 // The server normalizes at the ingestion boundary so atproto schemas never
@@ -6,7 +6,7 @@
 
 const BSKY_BLOB_XRPC = "com.atproto.sync.getBlob";
 
-// Convert an app.bsky.feed.post record to the linkBox post shape.
+// Convert an app.bsky.feed.post record to the edgeBox post shape.
 // Options:
 //   authorDid    — required for resolving image blob URLs
 //   pdsUrl       — the author's PDS, for building blob URLs
@@ -158,9 +158,9 @@ function quoteFromEmbedRecord(rec) {
   };
 }
 
-// Convert a com.linkbox.matter.post record into the Post shape. If the
+// Convert a com.edgebox.matter.post record into the Post shape. If the
 // record already carries structured facets/embeds (future), preserves them.
-export function normalizeLinkboxPost(record, { author } = {}) {
+export function normalizeEdgeboxPost(record, { author } = {}) {
   return {
     title: record?.title || "",
     content: record?.content || "",

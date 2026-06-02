@@ -1,6 +1,6 @@
 {
   "lexicon": 1,
-  "id": "com.linkbox.matter.game",
+  "id": "com.edgebox.matter.game",
   "description": "A game result or play-event matter. Published by a game actor (e.g. tictactoe) to record an outcome that can show up in feeds.",
   "defs": {
     "main": {

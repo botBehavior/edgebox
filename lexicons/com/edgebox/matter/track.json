@@ -1,6 +1,6 @@
 {
   "lexicon": 1,
-  "id": "com.linkbox.matter.track",
+  "id": "com.edgebox.matter.track",
   "description": "An audio/music matter. The audio blob plus descriptive metadata.",
   "defs": {
     "main": {

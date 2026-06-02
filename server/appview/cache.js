@@ -129,7 +129,7 @@ export async function invalidateHandle(handle) {
   }
 }
 
-// --- profile (merged view of app.bsky.actor.profile + com.linkbox.profile) --
+// --- profile (merged view of app.bsky.actor.profile + com.edgebox.profile) --
 
 function profileViewPath(did) {
   return join(cacheDir(), "profiles", `${encodeDid(did)}.json`);
@@ -153,8 +153,8 @@ export async function getProfileView(did) {
 // Rebuilds the merged profile view from the two source records.
 export async function rebuildProfileView(did, handle = null) {
   const bsky = await getRecord("app.bsky.actor.profile", did, "self");
-  const linkbox = await getRecord("com.linkbox.profile", did, "self");
-  if (!bsky && !linkbox) return null;
+  const edgebox = await getRecord("com.edgebox.profile", did, "self");
+  if (!bsky && !edgebox) return null;
   const view = {
     did,
     handle,
@@ -162,9 +162,9 @@ export async function rebuildProfileView(did, handle = null) {
     description: bsky?.description || null,
     avatarRef: bsky?.avatar || null,
     bannerRef: bsky?.banner || null,
-    links: linkbox?.links || [],
-    accentColor: linkbox?.accentColor || null,
-    themePreset: linkbox?.themePreset || null,
+    links: edgebox?.links || [],
+    accentColor: edgebox?.accentColor || null,
+    themePreset: edgebox?.themePreset || null,
     updatedAt: new Date().toISOString(),
   };
   await putProfileView(did, view);

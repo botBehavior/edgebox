@@ -240,7 +240,7 @@ fn render_page(input: Input) -> String {
         html.push_str("</section>");
     }
 
-    // Links list (if the user has any on com.linkbox.profile).
+    // Links list (if the user has any on com.edgebox.profile).
     if !input.links.is_empty() {
         html.push_str("<div class=\"lb-section-label\">Links</div>");
         html.push_str("<nav class=\"lb-links\">");
@@ -257,7 +257,7 @@ fn render_page(input: Input) -> String {
     // Soft CTA: hint that the page is derived; owner can claim and customize.
     if !input.viewer.is_owner {
         html.push_str(&format!(
-            "<div class=\"lb-footer-cta\">This page is auto-derived from @{}'s atproto profile. <a href=\"/login\">Claim and customize</a> on linkBox.</div>",
+            "<div class=\"lb-footer-cta\">This page is auto-derived from @{}'s atproto profile. <a href=\"/login\">Claim and customize</a> on edgeBox.</div>",
             escape_html(&input.profile.username),
         ));
     } else {

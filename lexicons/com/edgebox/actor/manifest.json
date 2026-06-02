@@ -1,6 +1,6 @@
 {
   "lexicon": 1,
-  "id": "com.linkbox.actor.manifest",
+  "id": "com.edgebox.actor.manifest",
   "description": "The set of actors this user has installed into their Box. References publications by (author DID, rkey); the actor binary itself lives on the author's PDS.",
   "defs": {
     "main": {
@@ -36,7 +36,7 @@
         },
         "publicationRkey": {
           "type": "string",
-          "description": "rkey of the com.linkbox.actor.publication record to reference."
+          "description": "rkey of the com.edgebox.actor.publication record to reference."
         },
         "config": {
           "type": "unknown",

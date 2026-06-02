@@ -1,4 +1,4 @@
-# AGENTS.md — linkBox
+# AGENTS.md — edgeBox
 
 Instructions for agents working on this codebase. Read this before touching anything.
 
@@ -6,7 +6,7 @@ Instructions for agents working on this codebase. Read this before touching anyt
 
 ## What This Is
 
-linkBox is a **user-generated execution platform**. Each user owns a "Box" — a WebAssembly binary that IS their page. When a visitor hits `/@username`, the visitor's browser downloads the Box, runs it locally with profile data as input, and gets HTML back. The server stores and distributes; the visitor's device renders.
+edgeBox is a **user-generated execution platform**. Each user owns a "Box" — a WebAssembly binary that IS their page. When a visitor hits `/@username`, the visitor's browser downloads the Box, runs it locally with profile data as input, and gets HTML back. The server stores and distributes; the visitor's device renders.
 
 This is not a profile page tool. It is a platform for user-authored software inside a social graph.
 
@@ -42,7 +42,7 @@ Build must pass. Validation must pass. Do not proceed to the next logical change
 ## Directory Structure
 
 ```
-/linkBox
+/edgeBox
   AGENTS.md                     ← you are here
   docs/
     foundation.md               ← mental model, vocabulary, architecture decisions

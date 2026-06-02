@@ -1,13 +1,13 @@
 // Feed aggregation. The effective follow graph is the union of
-// app.bsky.graph.follow + com.linkbox.graph.follow, so a user's Bluesky
-// network acts as the baseline linkBox feed.
+// app.bsky.graph.follow + com.edgebox.graph.follow, so a user's Bluesky
+// network acts as the baseline edgeBox feed.
 
 import { listRecordsForDid, getProfileView } from "./cache.js";
 import { listMatterForDid } from "./matter.js";
 
 const FOLLOW_COLLECTIONS = [
   "app.bsky.graph.follow",
-  "com.linkbox.graph.follow",
+  "com.edgebox.graph.follow",
 ];
 
 const FEED_LIMIT = 50;
