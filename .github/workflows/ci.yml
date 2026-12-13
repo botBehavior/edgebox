@@ -1,0 +1,74 @@
+name: CI
+
+# Runs on pushes to master and on pull requests. Pushes to other branches
+# do not trigger it.
+on:
+  push:
+    branches: [master]
+  pull_request:
+
+permissions:
+  contents: read
+
+env:
+  RUST_TOOLCHAIN: "1.97.0"
+  BINARYEN_VERSION: "version_125"
+  BINARYEN_SHA256: "7c3bc16599c8274a04d34a504fe4be2047884f900e0e2da2f6fb9cd667183be4"
+  CARGO_TARGET_DIR: ${{ github.workspace }}/.cargo-target
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install Rust ${{ env.RUST_TOOLCHAIN }}
+        run: |
+          rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal \
+            --component clippy --target wasm32-unknown-unknown
+          rustup default "$RUST_TOOLCHAIN"
+
+      - name: Install wasm-opt (binaryen ${{ env.BINARYEN_VERSION }})
+        run: |
+          f="binaryen-${BINARYEN_VERSION}-x86_64-linux.tar.gz"
+          curl -sSfL -o "/tmp/$f" \
+            "https://github.com/WebAssembly/binaryen/releases/download/${BINARYEN_VERSION}/$f"
+          echo "${BINARYEN_SHA256}  /tmp/$f" | sha256sum -c -
+          tar -xzf "/tmp/$f" -C /tmp
+          echo "/tmp/binaryen-${BINARYEN_VERSION}/bin" >> "$GITHUB_PATH"
+
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            .cargo-target
+          key: cargo-${{ env.RUST_TOOLCHAIN }}-${{ hashFiles('boxes/**/Cargo.toml', 'boxes/**/Cargo.lock') }}
+
+      - name: Clippy (warnings are errors)
+        run: |
+          for m in $(find boxes -name Cargo.toml -not -path '*/_staging/*' -not -path '*/target/*' | sort); do
+            echo "::group::clippy $m"
+            cargo clippy --release --target wasm32-unknown-unknown --manifest-path "$m" -- -D warnings
+            echo "::endgroup::"
+          done
+
+      - name: Rust unit tests
+        run: |
+          for m in boxes/generated/box_v1 boxes/generated/default-atproto boxes/feedbox; do
+            cargo test --manifest-path "$m/Cargo.toml"
+          done
+
+      - name: Shipped wasm matches source
+        run: |
+          bash scripts/build_system_boxes.sh
+          git diff --exit-code --stat data/boxes \
+            || { echo "::error::Committed wasm is stale. Run scripts/build_system_boxes.sh and commit."; exit 1; }
+
+      - name: Node unit tests
+        run: npm run test:unit
