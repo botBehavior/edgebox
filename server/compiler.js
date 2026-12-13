@@ -9,7 +9,7 @@
 //                                       the legacy per-user bundle path.
 
 import { readFile, writeFile, mkdir, readdir, stat } from "node:fs/promises";
-import { join, dirname } from "node:path";
+import { join, dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
@@ -70,7 +70,11 @@ async function stageBuildArtifact(layoutSpec) {
 
   return {
     ok: true,
-    rawWasmPath: join(STAGING_DIR, "target", "wasm32-unknown-unknown", "release", "box_staging.wasm"),
+    // Respect CARGO_TARGET_DIR (cargo puts output there when it is set).
+    rawWasmPath: join(
+      process.env.CARGO_TARGET_DIR ? resolve(process.env.CARGO_TARGET_DIR) : join(STAGING_DIR, "target"),
+      "wasm32-unknown-unknown", "release", "box_staging.wasm",
+    ),
   };
 }
 

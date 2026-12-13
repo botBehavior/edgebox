@@ -26,7 +26,8 @@ cargo build \
   --manifest-path "$BOX_DIR/Cargo.toml"
 
 # Locate the compiled wasm
-RAW_WASM="$BOX_DIR/target/wasm32-unknown-unknown/release/${PKG_NAME}.wasm"
+TARGET_DIR="${CARGO_TARGET_DIR:-$BOX_DIR/target}"
+RAW_WASM="$TARGET_DIR/wasm32-unknown-unknown/release/${PKG_NAME}.wasm"
 if [ ! -f "$RAW_WASM" ]; then
   echo "ERROR: compiled wasm not found at $RAW_WASM"
   exit 1
