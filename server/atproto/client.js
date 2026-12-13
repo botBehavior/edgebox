@@ -1,7 +1,6 @@
-// AtpAgent + handle/DID resolution wrapper. All @atproto/api imports are isolated
-// to this module so the rest of the codebase sees a small, stable surface.
+// Handle/DID/PDS resolution and read-only XRPC helpers. Plain fetch, no SDK:
+// the rest of the codebase sees a small, stable surface.
 
-import { AtpAgent } from '@atproto/api';
 
 // --- handle/DID resolution --------------------------------------------------
 
@@ -104,29 +103,6 @@ export async function resolveIdentity(handle) {
   const pdsUrl = pdsUrlFromDidDoc(doc);
   if (!pdsUrl) return null;
   return { did, handle, pdsUrl };
-}
-
-// --- agent factory ----------------------------------------------------------
-
-// Returns a read-only AtpAgent pointed at the given PDS (no authentication).
-// Use for public record reads, bluesky.actor.profile, etc.
-export function createPublicAgent(pdsUrl) {
-  return new AtpAgent({ service: pdsUrl });
-}
-
-// Placeholder for an authenticated agent. Full OAuth/DPoP wiring arrives in Phase 13B.
-export function createAuthenticatedAgent(session) {
-  const agent = new AtpAgent({ service: session.pdsUrl });
-  if (session.accessJwt && session.refreshJwt) {
-    agent.resumeSession({
-      did: session.did,
-      handle: session.handle,
-      accessJwt: session.accessJwt,
-      refreshJwt: session.refreshJwt,
-      active: true,
-    });
-  }
-  return agent;
 }
 
 // --- XRPC fetch helpers -----------------------------------------------------

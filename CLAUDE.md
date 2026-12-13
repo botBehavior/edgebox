@@ -93,7 +93,7 @@ docs/         foundation.md (mental model), atproto.md (AppView design)
 
 ## Conventions
 
-- **Zero runtime dependencies** beyond `@atproto/api`. The server is plain `node:http`; the JS box runtime is ~40 lines and runs identically in browser, Node, and Deno.
+- **Zero runtime dependencies.** atproto is spoken over plain XRPC `fetch` calls (no SDK). The server is plain `node:http`; the JS box runtime is ~40 lines and runs identically in browser, Node, and Deno.
 - **Integer math only inside Wasm Actors** — `wasm-opt` rejects `i32.trunc_sat_f64_u`.
 - **Edge-cases are tested, not assumed.** New behavior ships with a test; the suite is the contract.
 - When in doubt about the model or the vocabulary, `docs/foundation.md` is canonical.

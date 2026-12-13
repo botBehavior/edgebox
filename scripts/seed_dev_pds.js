@@ -12,7 +12,6 @@
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { AtpAgent } from '@atproto/api';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(__dirname, '..');
@@ -74,73 +73,73 @@ async function readDotEnv() {
   }
 }
 
-async function ensureAccount(agent, fixture) {
+// Minimal XRPC call against the dev PDS. Throws on non-2xx with the PDS's
+// error message so callers can log it.
+async function xrpc(method, { body, token } = {}) {
+  const res = await fetch(`${PDS_URL.replace(/\/$/, '')}/xrpc/${method}`, {
+    method: 'POST',
+    headers: {
+      'content-type': 'application/json',
+      ...(token ? { authorization: `Bearer ${token}` } : {}),
+    },
+    body: JSON.stringify(body ?? {}),
+  });
+  let data = null;
+  try { data = await res.json(); } catch { /* non-JSON */ }
+  if (!res.ok) {
+    throw new Error(data?.message || data?.error || `HTTP ${res.status}`);
+  }
+  return data;
+}
+
+async function ensureAccount(fixture) {
   try {
     // Try to login first — account may already exist from a prior seed.
-    await agent.login({ identifier: fixture.handle, password: ACCOUNT_PASSWORD });
-    console.log(`  [reuse]   ${fixture.handle} -> ${agent.session.did}`);
-    return agent.session;
+    const session = await xrpc('com.atproto.server.createSession', {
+      body: { identifier: fixture.handle, password: ACCOUNT_PASSWORD },
+    });
+    console.log(`  [reuse]   ${fixture.handle} -> ${session.did}`);
+    return session;
   } catch {
     // Fall through to create.
   }
 
-  const res = await agent.api.com.atproto.server.createAccount({
-    email: fixture.email,
-    handle: fixture.handle,
-    password: ACCOUNT_PASSWORD,
+  const session = await xrpc('com.atproto.server.createAccount', {
+    body: { email: fixture.email, handle: fixture.handle, password: ACCOUNT_PASSWORD },
   });
-  const session = {
-    did: res.data.did,
-    handle: res.data.handle,
-    accessJwt: res.data.accessJwt,
-    refreshJwt: res.data.refreshJwt,
-  };
-  await agent.resumeSession(session);
   console.log(`  [created] ${fixture.handle} -> ${session.did}`);
   return session;
 }
 
+function putRecord(session, collection, record, label) {
+  return xrpc('com.atproto.repo.putRecord', {
+    token: session.accessJwt,
+    body: { repo: session.did, collection, rkey: 'self', record: { $type: collection, ...record } },
+  }).catch((err) => console.warn(`    ${label} write failed: ${err.message}`));
+}
+
 async function seedFixture(fixture) {
-  const agent = new AtpAgent({ service: PDS_URL });
-  await ensureAccount(agent, fixture);
+  const session = await ensureAccount(fixture);
 
   // app.bsky.actor.profile — reused for basic profile data.
-  await agent.api.com.atproto.repo.putRecord({
-    repo: agent.session.did,
-    collection: 'app.bsky.actor.profile',
-    rkey: 'self',
-    record: {
-      $type: 'app.bsky.actor.profile',
-      displayName: fixture.displayName,
-      description: fixture.description,
-    },
-  }).catch((err) => console.warn(`    profile write failed: ${err.message}`));
+  await putRecord(session, 'app.bsky.actor.profile', {
+    displayName: fixture.displayName,
+    description: fixture.description,
+  }, 'profile');
 
   // com.edgebox.profile — link list.
   if (fixture.links && fixture.links.length) {
-    await agent.api.com.atproto.repo.putRecord({
-      repo: agent.session.did,
-      collection: 'com.edgebox.profile',
-      rkey: 'self',
-      record: {
-        $type: 'com.edgebox.profile',
-        links: fixture.links,
-        updatedAt: new Date().toISOString(),
-      },
-    }).catch((err) => console.warn(`    edgebox.profile write failed: ${err.message}`));
+    await putRecord(session, 'com.edgebox.profile', {
+      links: fixture.links,
+      updatedAt: new Date().toISOString(),
+    }, 'edgebox.profile');
   }
 
   // com.edgebox.box.layout — empty layout stub.
-  await agent.api.com.atproto.repo.putRecord({
-    repo: agent.session.did,
-    collection: 'com.edgebox.box.layout',
-    rkey: 'self',
-    record: {
-      $type: 'com.edgebox.box.layout',
-      ...DEFAULT_LAYOUT,
-      updatedAt: new Date().toISOString(),
-    },
-  }).catch((err) => console.warn(`    box.layout write failed: ${err.message}`));
+  await putRecord(session, 'com.edgebox.box.layout', {
+    ...DEFAULT_LAYOUT,
+    updatedAt: new Date().toISOString(),
+  }, 'box.layout');
 }
 
 async function main() {

@@ -13,9 +13,6 @@
     "dev-pds:seed": "node scripts/seed_dev_pds.js"
   },
   "engines": {
-    "node": ">=18.0.0"
-  },
-  "dependencies": {
-    "@atproto/api": "^0.13.0"
+    "node": ">=22.0.0"
   }
 }

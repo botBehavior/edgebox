@@ -36,12 +36,11 @@ edgeBox is an AppView over atproto. The full design is in [`docs/atproto.md`](do
 
 ## Quick start
 
-**Prerequisites:** Node.js 18+, Rust toolchain (`rustup`), and `wasm-opt` (from [binaryen](https://github.com/WebAssembly/binaryen)).
+**Prerequisites:** Node.js 22+, Rust toolchain (`rustup`), and `wasm-opt` (from [binaryen](https://github.com/WebAssembly/binaryen)).
 
 ```bash
 git clone https://github.com/botBehavior/edgeBox.git
 cd edgeBox
-npm install
 npm start
 # → http://localhost:3000
 ```
@@ -109,7 +108,7 @@ Every Box exports exactly three functions: `alloc(len) -> ptr`, `render(ptr, len
 ### Tech stack
 
 - **Boxes/Actors:** Rust → `wasm32-unknown-unknown` → `wasm-opt -Os` (no WASI, no imports)
-- **Runtime:** Node.js ESM, zero runtime dependencies beyond `@atproto/api`
+- **Runtime:** Node.js 22+ ESM, zero runtime dependencies (atproto over plain XRPC `fetch`)
 - **Server:** zero-dep `node:http` SSR
 - **Inference:** `@huggingface/transformers` + ONNX Runtime Web + WebGPU, CDN-loaded, isolated in a Web Worker
 - **Data:** AT Protocol records in the user's PDS; serde with `rename_all = "camelCase"`

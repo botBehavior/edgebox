@@ -6,10 +6,30 @@
 // The agent API always uses the richer OAuth+DPoP path (added in 13G), so the
 // "legacy" session API here is only for first-party interactive logins.
 
-import { AtpAgent } from "@atproto/api";
 import { resolveIdentity } from "./atproto/client.js";
 
+// Network timeout for PDS calls made during an interactive login.
+const LOGIN_TIMEOUT_MS = 15_000;
+
+async function xrpc(pdsUrl, method, { query, body, token } = {}) {
+  const url = new URL(`${pdsUrl.replace(/\/$/, "")}/xrpc/${method}`);
+  for (const [k, v] of Object.entries(query || {})) url.searchParams.set(k, v);
+  const headers = {};
+  if (body !== undefined) headers["content-type"] = "application/json";
+  if (token) headers.authorization = `Bearer ${token}`;
+  const res = await fetch(url.href, {
+    method: body !== undefined ? "POST" : "GET",
+    headers,
+    body: body !== undefined ? JSON.stringify(body) : undefined,
+    signal: AbortSignal.timeout(LOGIN_TIMEOUT_MS),
+  });
+  let data = null;
+  try { data = await res.json(); } catch { /* non-JSON body */ }
+  return { status: res.status, ok: res.ok, data };
+}
+
 // Attempts an atproto login given a handle and password (or app-password).
+// Talks XRPC directly (com.atproto.server.createSession) — no SDK needed.
 // Returns a session-ready object on success, or throws with a coded error:
 //   'handle_not_found'     — DID/PDS could not be resolved from the handle
 //   'invalid_credentials'  — PDS rejected the credentials
@@ -20,36 +40,43 @@ export async function loginWithHandle(handle, password) {
     throw new Error("handle_not_found");
   }
 
-  const agent = new AtpAgent({ service: identity.pdsUrl });
-
   let result;
   try {
-    result = await agent.login({ identifier: handle, password });
-  } catch (err) {
-    const status = err?.status ?? err?.response?.status;
-    if (status === 401 || status === 400) throw new Error("invalid_credentials");
+    result = await xrpc(identity.pdsUrl, "com.atproto.server.createSession", {
+      body: { identifier: handle, password },
+    });
+  } catch {
     throw new Error("pds_unreachable");
+  }
+  if (result.status === 400 || result.status === 401) throw new Error("invalid_credentials");
+  const session = result.data;
+  if (!result.ok || !session?.did || !session?.accessJwt || !session?.refreshJwt) {
+    throw new Error("pds_unreachable");
+  }
+  // The PDS must agree with the DID we resolved from the handle; otherwise a
+  // hostile or misconfigured PDS could mint a session for someone else's DID.
+  if (session.did !== identity.did) {
+    throw new Error("invalid_credentials");
   }
 
   // Optionally enrich with display name from app.bsky.actor.profile.
   let displayName = null;
   try {
-    const profile = await agent.api.com.atproto.repo.getRecord({
-      repo: result.data.did,
-      collection: "app.bsky.actor.profile",
-      rkey: "self",
+    const profile = await xrpc(identity.pdsUrl, "com.atproto.repo.getRecord", {
+      query: { repo: session.did, collection: "app.bsky.actor.profile", rkey: "self" },
+      token: session.accessJwt,
     });
-    displayName = profile?.data?.value?.displayName || null;
+    if (profile.ok) displayName = profile.data?.value?.displayName || null;
   } catch {
     // no profile record yet; leave displayName null
   }
 
   return {
-    did: result.data.did,
-    handle: result.data.handle || handle,
+    did: session.did,
+    handle: session.handle || handle,
     pdsUrl: identity.pdsUrl,
-    accessJwt: result.data.accessJwt,
-    refreshJwt: result.data.refreshJwt,
+    accessJwt: session.accessJwt,
+    refreshJwt: session.refreshJwt,
     displayName,
   };
 }

@@ -17,7 +17,7 @@ lexicons/com/edgebox/          # canonical schemas we authored
   agent/permissionSet.json     # external-agent grant
 
 server/atproto/
-  client.js        # AtpAgent + handle→DID→PDS resolver + XRPC helpers
+  client.js        # handle→DID→PDS resolver + XRPC helpers (plain fetch)
   bsky.js          # Bluesky AppView hydration (getPosts, listReposts)
   jetstream.js     # firehose consumer (disabled on prod; needs Node 22+ WebSocket)
   indexer.js       # wires jetstream → appview cache

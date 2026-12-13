@@ -31,7 +31,7 @@ test("loginWithHandle maps 401 from PDS to invalid_credentials", async () => {
         status: 200, body: { Answer: [{ type: 16, data: `did=${PLC_DID}` }] },
       },
       "https://plc.directory/": { status: 200, body: SAMPLE_DID_DOC },
-      // AtpAgent hits createSession; any 401 maps to invalid_credentials.
+      // createSession returning 401 maps to invalid_credentials.
       "https://pds.example/xrpc/com.atproto.server.createSession": { status: 401, body: { error: "AuthenticationRequired" } },
     },
     async () => {
@@ -56,4 +56,79 @@ test("clientMetadata produces a shape with required OAuth fields", () => {
 test("clientMetadata strips trailing slash", () => {
   const md = clientMetadata("http://localhost:3000/");
   assert.equal(md.client_id, "http://localhost:3000/oauth/client-metadata.json");
+});
+
+const PLC_ROUTES = {
+  "https://cloudflare-dns.com/dns-query": {
+    status: 200, body: { Answer: [{ type: 16, data: `did=${PLC_DID}` }] },
+  },
+  "https://plc.directory/": { status: 200, body: SAMPLE_DID_DOC },
+};
+
+test("loginWithHandle returns a session and display name on success", async () => {
+  await withFetchStub(
+    {
+      ...PLC_ROUTES,
+      "https://pds.example/xrpc/com.atproto.server.createSession": {
+        status: 200,
+        body: { did: PLC_DID, handle: "alice.test", accessJwt: "acc", refreshJwt: "ref" },
+      },
+      "https://pds.example/xrpc/com.atproto.repo.getRecord": {
+        status: 200, body: { value: { displayName: "Alice" } },
+      },
+    },
+    async () => {
+      const s = await loginWithHandle("alice.test", "pw");
+      assert.deepEqual(s, {
+        did: PLC_DID, handle: "alice.test", pdsUrl: "https://pds.example",
+        accessJwt: "acc", refreshJwt: "ref", displayName: "Alice",
+      });
+    },
+  );
+});
+
+test("loginWithHandle sends credentials as JSON to createSession", async () => {
+  let sent = null;
+  await withFetchStub(
+    {
+      ...PLC_ROUTES,
+      "fn:createSession": (url, init) => {
+        if (!url.includes("com.atproto.server.createSession")) return null;
+        sent = { method: init?.method, body: JSON.parse(init?.body) };
+        return { status: 200, body: { did: PLC_DID, accessJwt: "a", refreshJwt: "r" } };
+      },
+      "https://pds.example/xrpc/com.atproto.repo.getRecord": { status: 404, body: {} },
+    },
+    async () => {
+      const s = await loginWithHandle("alice.test", "pw");
+      assert.equal(s.displayName, null);
+      assert.equal(s.handle, "alice.test");
+    },
+  );
+  assert.deepEqual(sent, { method: "POST", body: { identifier: "alice.test", password: "pw" } });
+});
+
+test("loginWithHandle rejects a session whose DID differs from the resolved DID", async () => {
+  await withFetchStub(
+    {
+      ...PLC_ROUTES,
+      "https://pds.example/xrpc/com.atproto.server.createSession": {
+        status: 200, body: { did: "did:plc:someoneelse", accessJwt: "a", refreshJwt: "r" },
+      },
+    },
+    async () => {
+      await assert.rejects(() => loginWithHandle("alice.test", "pw"), /invalid_credentials/);
+    },
+  );
+});
+
+test("loginWithHandle maps PDS 5xx and malformed sessions to pds_unreachable", async () => {
+  for (const resp of [{ status: 503, body: {} }, { status: 200, body: { did: PLC_DID } }]) {
+    await withFetchStub(
+      { ...PLC_ROUTES, "https://pds.example/xrpc/com.atproto.server.createSession": resp },
+      async () => {
+        await assert.rejects(() => loginWithHandle("alice.test", "pw"), /pds_unreachable/);
+      },
+    );
+  }
 });

@@ -494,7 +494,7 @@ function buildMatterRecord(matterType, { title, content, metadata }) {
 
 // Generate an atproto TID — a timestamped, sortable rkey. Not cryptographically
 // rigorous (real TIDs use a clock component and a random suffix); good enough
-// for Phase 13E until @atproto/api exposes its internal TID generator.
+// for Phase 13E.
 // Given a "target" from the legacy API (either a handle or a username),
 // produce its DID. Handles go through the atproto resolver; pure usernames
 // (legacy fixtures) have no DID and return null.
