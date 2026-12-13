@@ -17,8 +17,10 @@ Canonical data lives in each user's own Personal Data Server (PDS) as signed AT 
 ```
 Visitor requests /@alice
   → AppView resolves alice's handle → DID → PDS
-  → Server sends alice's compiled .wasm Box
+  → Server sends alice's .wasm Box (her layout is drawn by the shared
+    layout interpreter Box, so no per-user build is needed)
   → Browser instantiates it with profile data (signed PDS records, normalized)
+    and her layout spec
   → Box returns HTML
   → Browser renders the page
 ```
@@ -31,12 +33,14 @@ edgeBox is an AppView over atproto. The full design is in [`docs/atproto.md`](do
 
 - **Lexicons** (`lexicons/com/edgebox/*`) define the canonical record schemas — profile, box layout, matter (post/track/image/game), follow, actor manifest/publication, and agent permission sets.
 - **`server/atproto/`** — handle→DID→PDS resolution, a Jetstream firehose consumer, an indexer that populates the AppView cache, lexicon loading/validation, and PDS writes on the user's behalf.
-- **`server/appview/`** — DID-keyed record + profile cache, per-DID compile queue, feed builder, normalizer (atproto records → edgeBox schema), and a live-fetch path for environments without the firehose.
+- **`server/appview/`** — DID-keyed record + profile cache, per-DID layout queue, feed builder, normalizer (atproto records → edgeBox schema), and a live-fetch path for environments without the firehose.
 - **Bluesky interop** — `app.bsky.*` posts, likes, reposts, and replies are hydrated through Bluesky's public AppView, so an edgeBox feed and a Bluesky feed are the same underlying data.
 
 ## Quick start
 
-**Prerequisites:** Node.js 22+, Rust toolchain (`rustup`), and `wasm-opt` (from [binaryen](https://github.com/WebAssembly/binaryen)).
+**Prerequisites to run the server:** Node.js 22+. Nothing else: every Box the server serves ships prebuilt in `data/boxes/`, and user layouts are drawn by one prebuilt Box (`data/boxes/layout.wasm`), so the server never runs cargo. That keeps it small enough for a free hosting tier.
+
+**Prerequisites to change a Box:** the Rust toolchain (`rustup`, with the `wasm32-unknown-unknown` target) and `wasm-opt` (from [binaryen](https://github.com/WebAssembly/binaryen)). After changing anything under `boxes/`, run `bash scripts/build_system_boxes.sh` and commit the rebuilt wasm.
 
 ```bash
 git clone https://github.com/botBehavior/edgeBox.git
@@ -63,7 +67,7 @@ bash scripts/build_box.sh [box_dir] [output_wasm_path]
 
 ### Edit visually
 
-Visit `/@handle/edit` to open the **DSLBox** — a grid-based layout editor (drag-and-drop, snap-to-grid, resize, properties panel). Saving recompiles your layout into a new Box and writes the layout record to your PDS.
+Visit `/@handle/edit` to open the **DSLBox** — a grid-based layout editor (drag-and-drop, snap-to-grid, resize, properties panel). Saving validates the layout, stores it for the layout interpreter Box and writes the layout record to your PDS. There is no per-user build: one prebuilt Box (`boxes/layoutbox`) draws every layout from its spec.
 
 ## Key concepts
 

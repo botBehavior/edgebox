@@ -60,7 +60,7 @@ jobs:
 
       - name: Rust unit tests
         run: |
-          for m in boxes/generated/box_v1 boxes/generated/default-atproto boxes/feedbox; do
+          for m in boxes/generated/box_v1 boxes/generated/default-atproto boxes/feedbox boxes/layoutbox; do
             cargo test --manifest-path "$m/Cargo.toml"
           done
 
@@ -72,3 +72,9 @@ jobs:
 
       - name: Node unit tests
         run: npm run test:unit
+
+      # The layout interpreter must draw exactly what the reference generator
+      # (scripts/generate_box.js) drew for the same spec. Builds one Box per
+      # random spec, so it runs last.
+      - name: Layout interpreter matches the reference generator
+        run: node scripts/diff_layoutbox.mjs 30 "${{ github.run_number }}"

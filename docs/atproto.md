@@ -26,8 +26,8 @@ server/atproto/
 
 server/appview/
   cache.js         # DID-keyed record + profile-view cache (firehose-populated)
-  boxes.js         # compiled Box binary cache (data/appview/boxes/{did}/box.wasm)
-  compile_queue.js # debounced per-DID compile queue
+  boxes.js         # Box resolution: stored layouts (data/appview/boxes/{did}/layout.json) + Box binaries
+  compile_queue.js # debounced per-DID layout queue (validate + store the layout)
   feed.js          # builds feed from cache (when populated)
   live.js          # live XRPC fallback for feed + profile (no firehose needed)
   normalize.js     # translates atproto records → edgeBox Post schema
@@ -43,7 +43,8 @@ Data paths:
 - `data/appview/index/records/{collection}/{did-encoded}/{rkey}.json` — cached records
 - `data/appview/index/profiles/{did-encoded}.json` — merged profile view (Bluesky + edgeBox profile)
 - `data/appview/index/handles.json` — handle → DID mapping
-- `data/appview/boxes/{did-encoded}/box.wasm` — compiled Box binary (derived artifact, AppView-owned)
+- `data/appview/boxes/{did-encoded}/layout.json` — the DID's validated, sanitized layout spec (derived artifact, AppView-owned), drawn by the layout interpreter Box `data/boxes/layout.wasm`
+- `data/appview/boxes/{did-encoded}/box.wasm` — per-DID Box built by older versions; still served until the DID saves a new layout
 
 ## Host API v1 — additive extensions
 
@@ -94,7 +95,7 @@ All require session; each wraps `server/atproto/writes.js::putRecordForSession` 
 
 | Method Path | Writes |
 |---|---|
-| POST `/@handle/edit` | `com.edgebox.box.layout` (self) → triggers compile |
+| POST `/@handle/edit` | `com.edgebox.box.layout` (self) → validates and stores the layout |
 | POST `/api/matter` | `com.edgebox.matter.{post,track,image,game}` (by `type`) |
 | POST `/api/subscribe` / `/api/unsubscribe` | `com.edgebox.graph.follow` create/delete |
 | POST `/api/interact/like` | `app.bsky.feed.like` |
@@ -138,11 +139,12 @@ Coverage: lexicons, cache, client (handle/DID/XRPC), jetstream dispatch, indexer
 
 ## Adding a new atproto-aware View
 
-1. Add `FRAGMENTS.<type>(node)` in `scripts/generate_box.js` — pure codegen returning Rust
-2. Extend `VALID_TYPES` with the new type
-3. Update `boxes/generated/box_v1/src/lib.rs` if this View should appear by default
-4. Add picker entry + property panel in `boxes/dslbox/src/lib.rs` (under its category)
-5. Rebuild: `bash scripts/build_box.sh boxes/dslbox data/boxes/_dslbox.wasm`; rebuild default if changed
+1. Extend `VALID_TYPES` (and `sanitizeSpec` for any new fields) in `server/layout_spec.js`
+2. Draw it in the layout interpreter: add a `render_<type>` arm in `boxes/layoutbox/src/lib.rs`, re-checking any new value against the same allowlist
+3. Add the matching `FRAGMENTS.<type>(node)` to the reference generator `scripts/generate_box.js`, so `node scripts/diff_layoutbox.mjs` can prove both draw the same HTML
+4. Update `boxes/generated/box_v1/src/lib.rs` if this View should appear by default
+5. Add picker entry + property panel in `boxes/dslbox/src/lib.rs` (under its category)
+6. Rebuild: `bash scripts/build_system_boxes.sh` and commit the changed wasm
 
 Matter-type Views additionally need the relevant live fetcher in `server/appview/live.js` to populate the input JSON.
 

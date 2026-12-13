@@ -185,7 +185,7 @@ curl -b cookies.txt http://localhost:3000/api/layout/alice
 
 ### `POST /api/layout/{username}`
 
-Compile and save a new Box from a layout spec.
+Validate and save a layout spec. The page is then drawn by the layout interpreter Box; nothing is compiled.
 
 ```bash
 curl -b cookies.txt -X POST -H "Content-Type: application/json" \
@@ -196,7 +196,7 @@ curl -b cookies.txt -X POST -H "Content-Type: application/json" \
 **Request:** Layout spec JSON (boxType, grid, theme, layout array)
 **Response:** `{ "ok": true }`
 **Auth:** Required (owner only)
-**Errors:** 400 (invalid layout, compilation error), 403 (not owner)
+**Errors:** 400 (invalid layout), 403 (not owner)
 
 ---
 

@@ -64,7 +64,8 @@ Build must pass. Validation must pass. Do not proceed to the next logical change
       ai-chat/                  ← AI Chat Actor: conversational inference (multi-turn, consent, streaming)
     generated/
       box_v1/                   ← reference Box implementation
-      _staging/                 ← transient staging dir for compilation pipeline
+      _staging/                 ← crate for building the reference generator's output (dev only)
+    layoutbox/                  ← layout interpreter Box: draws any layout spec from input.layout
   runner/
     app.js                      ← SPA shell: client-side router, presence SSE, P2P distribution pool
     box_runtime.js              ← core Wasm execution (~40 lines, zero deps)
@@ -76,7 +77,8 @@ Build must pass. Validation must pass. Do not proceed to the next logical change
   server/
     index.js                    ← HTTP server: routes, SSR, auth, feed, assets, marketplace API
     store.js                    ← filesystem: profiles, boxes, layouts, subscriptions, users, marketplace
-    compiler.js                 ← compilation pipeline: layout JSON → cargo → wasm-opt → bundle
+    compiler.js                 ← saving layouts: validate → sanitize → store layout.json (no cargo)
+    layout_spec.js              ← layout spec validation + sanitizing (allowlists)
     auth.js                     ← session auth (cookie-based, SHA-256, in-memory)
     nav.js                      ← platform navigation bar (server-rendered chrome)
     signal.js                   ← WebRTC signaling server (SSE + POST, room-based)
@@ -97,7 +99,10 @@ Build must pass. Validation must pass. Do not proceed to the next logical change
   outputs/                      ← written by runner at runtime
   scripts/
     build_box.sh                ← full build pipeline (accepts optional box_dir + output_path)
-    generate_box.js             ← code generator: layout JSON → Rust source
+    generate_box.js             ← reference generator: layout JSON → Rust (dev/CI only)
+    diff_layoutbox.mjs          ← proves layout.wasm draws what the reference generator drew
+    render_layout.js            ← CLI: draw a layout spec with layout.wasm
+    build_system_boxes.sh       ← rebuild every committed system wasm from source
     check_prereqs.sh            ← verify toolchain
     run_tests.sh                ← automated test suite (176 tests, Phases 1-11)
   package.json                  ← ESM, no runtime deps

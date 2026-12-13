@@ -60,7 +60,7 @@ Box authors write only `render_page(input: Input) -> Output` — pure logic, no 
 Canonical schemas live in `lexicons/com/edgebox/*` (NSID namespace `com.edgebox.*`): `profile`, `box.layout`, `matter.{post,track,image,game}`, `graph.follow`, `actor.{manifest,publication}`, `agent.permissionSet`.
 
 - `server/atproto/` — `client.js` (handle→DID→PDS resolution + XRPC), `jetstream.js` (firehose consumer), `indexer.js` (firehose → cache), `lexicons.js` (load + validate), `writes.js` (PDS writes for the session), `bsky.js` (Bluesky hydration).
-- `server/appview/` — `cache.js` (DID-keyed record/profile cache), `compile_queue.js` (debounced per-DID compile), `feed.js`, `normalize.js` (atproto record → edgeBox schema), `live.js` (live-fetch fallback when the firehose isn't running), plus `layout/matter/marketplace/permissions`.
+- `server/appview/` — `cache.js` (DID-keyed record/profile cache), `compile_queue.js` (debounced per-DID layout store), `boxes.js` (Box resolution: a stored layout is drawn by the layout interpreter `data/boxes/layout.wasm`), `feed.js`, `normalize.js` (atproto record → edgeBox schema), `live.js` (live-fetch fallback when the firehose isn't running), plus `layout/matter/marketplace/permissions`.
 - `server/oauth.js` + `server/auth.js` — handle + app-password login against the user's PDS, file-backed DID-keyed sessions.
 
 When adding an atproto-aware field, follow the additive-only rule: extend the lexicon under the current version, add the Rust field as `Option<T>` / `#[serde(default)]`, update `inputs/sample_input.json`, then consume it in `render_page()`.
@@ -86,7 +86,8 @@ server/       node:http SSR + atproto/ + appview/ + auth/oauth/compiler/presence
 lexicons/com/edgebox/   canonical atproto record schemas
 host-api/     versioned Host API schema (additive-only)
 inputs/       sample_input.json (mock Host API data)
-scripts/      build_box.sh, generate_box.js, run_tests.sh, seed_dev_pds.js, check_prereqs.sh
+scripts/      build_box.sh, build_system_boxes.sh, render_layout.js, generate_box.js (reference),
+              diff_layoutbox.mjs, run_tests.sh, seed_dev_pds.js, check_prereqs.sh
 tests/        unit + atproto/ + appview/ + agent/ suites
 docs/         foundation.md (mental model), atproto.md (AppView design)
 ```
