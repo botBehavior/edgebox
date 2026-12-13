@@ -162,10 +162,10 @@ h1{font-size:1.4rem;margin-bottom:1.5rem}
             if is_music {
                 let src = post.src.as_deref().unwrap_or("");
                 html.push_str(&format!("<div class=\"music-player\" data-audio-src=\"{}\" data-audio-state=\"paused\" style=\"display:flex;align-items:center;gap:0.75rem;margin-bottom:0.5rem\">",
-                    escape_html(src)));
+                    sanitize_url(src)));
                 if let Some(ref art) = post.art_url {
                     html.push_str(&format!("<img src=\"{}\" style=\"width:48px;height:48px;object-fit:cover;border-radius:4px\">",
-                        escape_html(art)));
+                        sanitize_url(art)));
                 }
                 html.push_str("<div style=\"flex:1;min-width:0\">");
                 html.push_str(&format!("<div style=\"font-weight:500\">{}</div>", escape_html(&post.title)));

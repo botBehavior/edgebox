@@ -16,17 +16,156 @@ const ROOT_DIR = join(__dirname, "..");
 const VALID_TYPES = new Set(["text", "image", "posts", "link", "music", "actor", "banner", "identity", "feed"]);
 
 /**
- * Escape a string for embedding inside a Rust string literal.
- * Handles: \ → \\, " → \", newlines → \n, carriage returns → \r, null → \0
+ * Escape a value for embedding inside a Rust string literal.
+ * Non-strings are stringified. Backslash and double quote are escaped, and
+ * every control character becomes a \u{..} escape, so no input can end the
+ * literal or inject Rust tokens.
  */
 function escapeRustString(s) {
-  if (!s) return "";
-  return s
-    .replace(/\\/g, "\\\\")
-    .replace(/"/g, '\\"')
-    .replace(/\n/g, "\\n")
-    .replace(/\r/g, "\\r")
-    .replace(/\0/g, "\\0");
+  if (s == null) return "";
+  return String(s).replace(/[\\"\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, (c) => {
+    if (c === "\\") return "\\\\";
+    if (c === '"') return '\\"';
+    return `\\u{${c.codePointAt(0).toString(16)}}`;
+  });
+}
+
+/**
+ * HTML-escape for an attribute value (used for data-actor-config, which is
+ * single-quoted in the output).
+ */
+function escapeHtmlAttr(s) {
+  return String(s)
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#x27;");
+}
+
+// --- Input hardening --------------------------------------------------------
+//
+// Layout specs arrive from atproto records (anyone on the network can publish
+// one) and from the editor. Every value that reaches generated Rust source or
+// HTML attributes/CSS is checked here: integers must be integers, CSS values
+// and URLs must match conservative allowlists. Unsafe optional values are
+// dropped rather than rejected, so an old layout still compiles.
+
+const MAX_GRID_UNITS = 1000;
+const MAX_POSTS_LIMIT = 1000;
+const MAX_COLUMNS = 48;
+
+// Plain CSS values: colors, lengths, keywords, rgb()/calc()/var(), font lists.
+// No quotes other than ', no ; { } < > \ and no url()/expression()/@import.
+const CSS_VALUE_RE = /^[A-Za-z0-9#.,%()\s+\-\/'!]{1,200}$/;
+const CSS_FORBIDDEN_RE = /url\s*\(|expression|@import|javascript:/i;
+const CSS_LENGTH_RE = /^\d{1,5}(\.\d{1,4})?(px|rem|em|%|vh|vw|ch)?$/;
+// Absolute http(s) URL without quotes, whitespace, parens, angle brackets or backslashes.
+const EXTERNAL_URL_RE = /^https?:\/\/[A-Za-z0-9\-._~:\/?#\[\]@!$&*+,;=%]{1,2000}$/;
+// Relative asset path inside the user's /box-assets/<user>/ bundle.
+const ASSET_PATH_RE = /^[A-Za-z0-9_\-][A-Za-z0-9._\-\/]{0,199}$/;
+const ACTOR_ID_RE = /^[A-Za-z0-9][A-Za-z0-9_\-.]{0,63}$/;
+
+function isSafeCss(v) {
+  return typeof v === "string" && CSS_VALUE_RE.test(v) && !CSS_FORBIDDEN_RE.test(v);
+}
+
+function safeCss(v) {
+  return isSafeCss(v) ? v : undefined;
+}
+
+function safeCssLength(v) {
+  if (typeof v === "number" && Number.isFinite(v) && v >= 0) return `${v}px`;
+  return typeof v === "string" && (CSS_LENGTH_RE.test(v) || v === "auto") ? v : undefined;
+}
+
+function isExternalUrl(v) {
+  return typeof v === "string" && EXTERNAL_URL_RE.test(v);
+}
+
+// External http(s) URL or a bundled asset path. Anything else is dropped.
+function safeMediaRef(v) {
+  if (typeof v !== "string" || v === "") return undefined;
+  if (isExternalUrl(v)) return v;
+  if (ASSET_PATH_RE.test(v) && !v.split("/").includes("..")) return v;
+  return undefined;
+}
+
+function isGridInt(v, max = MAX_GRID_UNITS) {
+  return Number.isInteger(v) && v >= 1 && v <= max;
+}
+
+function optString(v) {
+  if (v == null) return undefined;
+  return typeof v === "string" ? v : String(v);
+}
+
+function sanitizeStyle(style) {
+  if (!style || typeof style !== "object") return undefined;
+  const out = {};
+  for (const k of ["background", "color", "padding", "borderRadius", "border"]) {
+    const v = safeCss(style[k]);
+    if (v !== undefined) out[k] = v;
+  }
+  return out;
+}
+
+/**
+ * Returns a copy of a (validated) spec in which every value that is
+ * interpolated into generated source has a safe type and shape.
+ */
+export function sanitizeSpec(spec) {
+  const layout = spec.layout.map((node) => {
+    const n = {
+      type: node.type,
+      class: node.class || "view",
+      visible: node.visible,
+      col: node.col, row: node.row, colSpan: node.colSpan, rowSpan: node.rowSpan,
+      limit: node.limit,
+      content: optString(node.content),
+      label: optString(node.label),
+      title: optString(node.title),
+      artist: optString(node.artist),
+      url: optString(node.url),
+      src: node.type === "image" || node.type === "music" ? safeMediaRef(node.src) : undefined,
+      imageUrl: safeMediaRef(node.imageUrl),
+      artUrl: safeMediaRef(node.artUrl),
+      fontSize: safeCss(node.fontSize),
+      color: safeCss(node.color),
+      textAlign: safeCss(node.textAlign),
+      fontWeight: safeCss(node.fontWeight),
+      fontStyle: safeCss(node.fontStyle),
+      maxHeight: safeCssLength(node.maxHeight),
+      defaultTab: node.defaultTab,
+      actorId: node.actorId,
+      actorConfig: node.actorConfig,
+      style: sanitizeStyle(node.style),
+    };
+    return n;
+  });
+
+  const out = { boxType: spec.boxType, layout };
+  if (spec.grid) {
+    out.grid = {
+      columns: spec.grid.columns,
+      gap: safeCssLength(spec.grid.gap) || "1rem",
+      rowHeight: safeCssLength(spec.grid.rowHeight),
+    };
+  }
+  if (spec.theme && typeof spec.theme === "object") {
+    const t = spec.theme;
+    out.theme = {
+      preset: Object.prototype.hasOwnProperty.call(THEME_PRESETS, t.preset) ? t.preset : undefined,
+      background: safeCss(t.background),
+      textColor: safeCss(t.textColor),
+      accentColor: safeCss(t.accentColor),
+      fontFamily: safeCss(t.fontFamily),
+      borderRadius: safeCss(t.borderRadius),
+      padding: safeCss(t.padding),
+      backgroundImage: safeMediaRef(t.backgroundImage),
+    };
+  }
+  return out;
 }
 
 // --- View fragment templates ---
@@ -70,7 +209,7 @@ const FRAGMENTS = {
             html.push_str("<img src=\\"/box-assets/");
             html.push_str(&escape_html(&input.profile.username));
             html.push_str("/");
-            html.push_str(&escape_html(&img_src));
+            html.push_str(&img_src);
             html.push_str("\\" style=\\"${imgStyle}\\">");
         }
     }`;
@@ -93,8 +232,8 @@ const FRAGMENTS = {
   },
 
   posts: (node) => {
-    const iter = node.limit
-      ? `input.posts.iter().take(${node.limit})`
+    const iter = Number.isInteger(node.limit)
+      ? `input.posts.iter().take(${node.limit}usize)`
       : "&input.posts";
     // Rich rendering: author chip, content with facet spans (links/mentions/tags),
     // embeds (images/external cards/quotes). Plain-text fallback when no facets.
@@ -341,7 +480,7 @@ const FRAGMENTS = {
 
   actor: (node) => {
     const actorId = escapeRustString(node.actorId || "");
-    const configJson = escapeRustString(JSON.stringify(node.actorConfig || {}));
+    const configJson = escapeRustString(escapeHtmlAttr(JSON.stringify(node.actorConfig || {})));
     return `
     // Actor mount point
     html.push_str("<div data-actor=\\"${actorId}\\" data-actor-config='${configJson}' data-actor-user=\\"");
@@ -364,9 +503,21 @@ export function validateLayout(spec) {
     return { valid: false, error: "Layout must be a non-empty array" };
   }
 
+  if (spec.grid != null && (typeof spec.grid !== "object" || Array.isArray(spec.grid))) {
+    return { valid: false, error: "grid must be an object" };
+  }
+  if (spec.grid?.columns != null && !isGridInt(spec.grid.columns, MAX_COLUMNS)) {
+    return { valid: false, error: `grid.columns must be an integer between 1 and ${MAX_COLUMNS}` };
+  }
+  if (spec.layout.length > 200) {
+    return { valid: false, error: "Layout has too many nodes (max 200)" };
+  }
   const columns = spec.grid?.columns || 12;
 
   for (const node of spec.layout) {
+    if (!node || typeof node !== "object") {
+      return { valid: false, error: "Layout nodes must be objects" };
+    }
     if (!node.type || !VALID_TYPES.has(node.type)) {
       return { valid: false, error: `Unknown layout type: "${node.type}". Valid types: ${[...VALID_TYPES].join(", ")}` };
     }
@@ -390,6 +541,22 @@ export function validateLayout(spec) {
     }
     if (node.type === "text" && node.content != null && typeof node.content !== "string") {
       return { valid: false, error: `Text node "content" must be a string` };
+    }
+
+    // Numeric fields are interpolated into generated source: integers only.
+    for (const k of ["col", "row", "colSpan", "rowSpan"]) {
+      if (node[k] != null && !isGridInt(node[k])) {
+        return { valid: false, error: `Node ${k} must be an integer between 1 and ${MAX_GRID_UNITS}` };
+      }
+    }
+    if (node.limit != null && !isGridInt(node.limit, MAX_POSTS_LIMIT)) {
+      return { valid: false, error: `Posts limit must be an integer between 1 and ${MAX_POSTS_LIMIT}` };
+    }
+    if (node.type === "actor" && !ACTOR_ID_RE.test(String(node.actorId))) {
+      return { valid: false, error: `Invalid actorId` };
+    }
+    if (node.actorConfig != null && (typeof node.actorConfig !== "object" || Array.isArray(node.actorConfig))) {
+      return { valid: false, error: `actorConfig must be an object` };
     }
 
     // Grid bounds validation (only if grid fields present)
@@ -473,11 +640,12 @@ function buildViewStyle(node) {
   return parts.length > 0 ? "; " + parts.join("; ") : "";
 }
 
-export function generateBoxSource(spec) {
-  const validation = validateLayout(spec);
+export function generateBoxSource(rawSpec) {
+  const validation = validateLayout(rawSpec);
   if (!validation.valid) {
     throw new Error(validation.error);
   }
+  const spec = sanitizeSpec(rawSpec);
 
   const visibleNodes = spec.layout.filter((node) => node.visible !== false);
   const hasGrid = !!spec.grid;

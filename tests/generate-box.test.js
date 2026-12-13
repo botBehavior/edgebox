@@ -375,3 +375,87 @@ test("generateBoxSource: validateLayout accepts feed type", () => {
   });
   assert.equal(v.valid, true, v.error);
 });
+
+// --- Hardening: layout specs come from any atproto account -----------------
+
+test("validateLayout rejects non-integer posts limit (Rust injection)", () => {
+  const r = validateLayout({
+    boxType: "personal",
+    layout: [{ type: "posts", class: "view", limit: '{ html.push_str(include_str!("/etc/passwd")); 1 }' }],
+  });
+  assert.equal(r.valid, false);
+  assert.throws(() => generateBoxSource({
+    boxType: "personal",
+    layout: [{ type: "posts", class: "view", limit: "1); evil(" }],
+  }));
+});
+
+test("validateLayout rejects string grid coordinates and columns", () => {
+  for (const bad of [{ col: '1"); evil("' }, { row: "2" }, { colSpan: 1.5 }, { rowSpan: 0 }]) {
+    const r = validateLayout({
+      boxType: "personal",
+      grid: { columns: 12 },
+      layout: [{ type: "text", class: "view", content: "x", col: 1, row: 1, ...bad }],
+    });
+    assert.equal(r.valid, false, JSON.stringify(bad));
+  }
+  const r = validateLayout({ boxType: "personal", grid: { columns: "12; evil" }, layout: [{ type: "text" }] });
+  assert.equal(r.valid, false);
+});
+
+test("posts limit is emitted as a typed integer", () => {
+  const src = generateBoxSource({ boxType: "personal", layout: [{ type: "posts", class: "view", limit: 3 }] });
+  assert.match(src, /\.take\(3usize\)/);
+});
+
+test("unsafe CSS values are dropped, not interpolated", () => {
+  const payload = 'red"><img src=x onerror=alert(1)>';
+  const src = generateBoxSource({
+    boxType: "personal",
+    grid: { columns: 12, gap: "1rem;}</style><script>", rowHeight: "80px" },
+    theme: { background: "#fff}</style><script>alert(1)</script>", fontFamily: "Georgia, 'Times New Roman', serif" },
+    layout: [
+      { type: "text", class: "view", content: "hi", color: payload, fontSize: "2rem", col: 1, row: 1,
+        style: { background: "url(javascript:alert(1))", padding: "1rem" } },
+    ],
+  });
+  assert.ok(!src.includes("onerror"), "style breakout removed");
+  assert.ok(!src.includes("<script>"), "theme breakout removed");
+  assert.ok(!src.includes("javascript:"), "url() removed");
+  assert.ok(src.includes("font-size:2rem"), "safe value kept");
+  assert.ok(src.includes("padding:1rem"), "safe view style kept");
+  assert.ok(src.includes("'Times New Roman'"), "font lists keep single quotes");
+});
+
+test("asset paths with traversal or quotes are dropped", () => {
+  const src = generateBoxSource({
+    boxType: "personal",
+    layout: [
+      { type: "image", class: "view", src: '../../etc/passwd' },
+      { type: "music", class: "micro-actor", src: 'a.mp3" onmouseover="alert(1)', artUrl: "art/cover.jpg" },
+      { type: "link", class: "view", url: "https://a.example", label: "a", imageUrl: 'https://x.example/"onerror="x' },
+    ],
+  });
+  assert.ok(!src.includes("etc/passwd"));
+  assert.ok(!src.includes("onmouseover"));
+  assert.ok(!src.includes("onerror"));
+  assert.ok(src.includes("/art/cover.jpg"), "safe bundled path kept");
+});
+
+test("actor config JSON is HTML-escaped for its single-quoted attribute", () => {
+  const src = generateBoxSource({
+    boxType: "personal",
+    layout: [{ type: "actor", class: "actor", actorId: "chat", actorConfig: { title: "it's <b>" } }],
+  });
+  assert.ok(src.includes("it&#x27;s &lt;b&gt;"));
+  assert.ok(!src.includes("it's"));
+  assert.equal(validateLayout({ boxType: "personal", layout: [{ type: "actor", class: "actor", actorId: 'x" onclick="y' }] }).valid, false);
+});
+
+test("escaped strings cannot end the Rust literal", () => {
+  const src = generateBoxSource({
+    boxType: "personal",
+    layout: [{ type: "text", class: "view", content: 'a"); std::process::exit(1); (" \u0007\\' }],
+  });
+  assert.ok(src.includes('a\\"); std::process::exit(1); (\\"\\u{2028}\\u{7}\\\\'));
+});

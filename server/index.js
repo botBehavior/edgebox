@@ -451,12 +451,65 @@ async function getUserData(session) {
   };
 }
 
-function readBody(req) {
+// JSON/form bodies are small; uploads stream through handleUpload instead.
+// Without a cap a single client could make the server buffer unbounded data.
+const MAX_BODY_BYTES = Number(process.env.EDGEBOX_MAX_BODY_BYTES) || 1024 * 1024;
+
+class BodyTooLargeError extends Error {
+  constructor() {
+    super("Request body too large");
+    this.statusCode = 413;
+  }
+}
+
+// Multipart uploads (images, audio, actor wasm): largest allowed file plus
+// form overhead.
+const MAX_MULTIPART_BYTES = 21 * 1024 * 1024;
+
+async function readBodyBuffer(req, maxBytes) {
+  const declared = Number(req.headers?.["content-length"]);
+  if (Number.isFinite(declared) && declared > maxBytes) {
+    req.resume();
+    throw new BodyTooLargeError();
+  }
+  const chunks = [];
+  let size = 0;
+  for await (const chunk of req) {
+    size += chunk.length;
+    if (size > maxBytes) {
+      req.resume();
+      throw new BodyTooLargeError();
+    }
+    chunks.push(chunk);
+  }
+  return Buffer.concat(chunks);
+}
+
+function readBody(req, maxBytes = MAX_BODY_BYTES) {
   return new Promise((resolve, reject) => {
+    const declared = Number(req.headers?.["content-length"]);
+    if (Number.isFinite(declared) && declared > maxBytes) {
+      req.resume();
+      reject(new BodyTooLargeError());
+      return;
+    }
     const chunks = [];
-    req.on("data", (c) => chunks.push(c));
-    req.on("end", () => resolve(Buffer.concat(chunks).toString("utf-8")));
-    req.on("error", reject);
+    let size = 0;
+    let done = false;
+    req.on("data", (c) => {
+      if (done) return;
+      size += c.length;
+      if (size > maxBytes) {
+        done = true;
+        chunks.length = 0;
+        req.resume();
+        reject(new BodyTooLargeError());
+        return;
+      }
+      chunks.push(c);
+    });
+    req.on("end", () => { if (!done) { done = true; resolve(Buffer.concat(chunks).toString("utf-8")); } });
+    req.on("error", (e) => { if (!done) { done = true; reject(e); } });
   });
 }
 
@@ -1152,9 +1205,7 @@ async function handleUpload(req, res, username) {
   }
 
   // Read full body as buffer
-  const chunks = [];
-  for await (const chunk of req) chunks.push(chunk);
-  const body = Buffer.concat(chunks);
+  const body = await readBodyBuffer(req, MAX_MULTIPART_BYTES);
 
   // Parse multipart — find the file part
   const boundaryBuf = Buffer.from("--" + boundary);
@@ -1367,9 +1418,7 @@ async function handleMarketplacePublish(req, res, session) {
     return;
   }
 
-  const chunks = [];
-  for await (const chunk of req) chunks.push(chunk);
-  const body = Buffer.concat(chunks);
+  const body = await readBodyBuffer(req, MAX_MULTIPART_BYTES);
 
   const boundaryBuf = Buffer.from("--" + boundary);
   const parts = [];
@@ -1521,6 +1570,14 @@ async function handleMarketplaceInstall(req, res, session) {
     res.end(JSON.stringify({ ok: false, error: "id and author required" }));
     return;
   }
+  // id and author become path segments below (read from the catalog or dist
+  // bundle, write into the installer's bundle): same rules as publish.
+  if (typeof id !== "string" || !/^[a-z0-9_-]{1,64}$/.test(id) ||
+      typeof author !== "string" || !USERNAME_RE.test(author)) {
+    setHeaders(res, 400, "application/json");
+    res.end(JSON.stringify({ ok: false, error: "Invalid id or author" }));
+    return;
+  }
 
   // Try static catalog first
   let item = await getCatalogItem(author, id);
@@ -1605,9 +1662,8 @@ async function handleMarketplaceReceive(req, res, session) {
     return;
   }
 
-  const chunks = [];
-  for await (const chunk of req) chunks.push(chunk);
-  const wasmBytes = Buffer.concat(chunks);
+  // Actor wasm is capped at 1MB by validateActorWasm; refuse to buffer more.
+  const wasmBytes = await readBodyBuffer(req, 2 * 1024 * 1024);
 
   const validation = await validateActorWasm(wasmBytes);
   if (!validation.valid) {
@@ -2933,6 +2989,11 @@ const server = createServer(async (req, res) => {
     setHeaders(res, 404, "text/plain; charset=utf-8");
     res.end("Not found");
   } catch (e) {
+    if (e instanceof BodyTooLargeError) {
+      if (!res.headersSent) setHeaders(res, 413, "text/plain; charset=utf-8");
+      res.end("Request body too large");
+      return;
+    }
     console.error(`[500] ${req.method} ${req.url}:`, e);
     setHeaders(res, 500, "text/plain; charset=utf-8");
     res.end("Internal server error");

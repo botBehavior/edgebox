@@ -103,14 +103,32 @@ async function optimizeAndCheck(rawWasmPath, outputWasm) {
 
 // Compiles a Box for a DID and writes the artifact into the AppView cache
 // (data/appview/boxes/{encoded-did}/box.wasm). No legacy paths touched.
+// Every build shares one staging crate (boxes/generated/_staging), so two
+// compiles running at once would overwrite each other's lib.rs and one user
+// could receive another user's Box. Builds are therefore serialized: each
+// stage -> cargo -> wasm-opt -> check sequence runs to completion before the
+// next one starts.
+let buildChain = Promise.resolve();
+
+function withBuildLock(fn) {
+  const run = buildChain.then(fn, fn);
+  buildChain = run.catch(() => {});
+  return run;
+}
+
+// Stages, compiles and optimizes a layout into outputWasm under the build lock.
+function buildLayoutTo(layoutSpec, outputWasm) {
+  return withBuildLock(async () => {
+    const build = await stageBuildArtifact(layoutSpec);
+    if (!build.ok) return build;
+    await mkdir(dirname(outputWasm), { recursive: true });
+    return optimizeAndCheck(build.rawWasmPath, outputWasm);
+  });
+}
+
 export async function compileForDid(did, layoutSpec) {
-  const build = await stageBuildArtifact(layoutSpec);
-  if (!build.ok) return build;
-
   const out = boxPath(did);
-  await mkdir(dirname(out), { recursive: true });
-
-  const opt = await optimizeAndCheck(build.rawWasmPath, out);
+  const opt = await buildLayoutTo(layoutSpec, out);
   if (!opt.ok) return opt;
 
   return { ok: true, did, outputPath: out, size: opt.size };
@@ -130,15 +148,12 @@ export async function compileBox(identifier, layoutSpec) {
   }
 
   // Legacy per-user bundle path — writes layout + manifest alongside binary.
-  const build = await stageBuildArtifact(layoutSpec);
-  if (!build.ok) return build;
-
   const bundleDir = join(ROOT_DIR, "data", "boxes", identifier);
   const outputWasm = join(bundleDir, "box.wasm");
-  await mkdir(join(bundleDir, "assets"), { recursive: true });
 
-  const opt = await optimizeAndCheck(build.rawWasmPath, outputWasm);
+  const opt = await buildLayoutTo(layoutSpec, outputWasm);
   if (!opt.ok) return opt;
+  await mkdir(join(bundleDir, "assets"), { recursive: true });
 
   await saveLayout(identifier, layoutSpec);
   await updateLegacyManifest(bundleDir);
