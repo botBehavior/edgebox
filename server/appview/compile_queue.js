@@ -21,22 +21,28 @@ export function createCompileQueue({ compile, debounceMs = 200, logger = console
     flush,
   };
 
-  function maybeResolveWaiters() {
-    if (pending.size === 0) {
-      for (const resolve of waiters) resolve();
-      waiters.clear();
-    }
+  // Wake every flush() waiter so it re-checks state. flush() loops until
+  // pending and timers are both empty, so an early wake is harmless. Waking
+  // only when pending was empty left flush() parked behind an unref'd
+  // follow-up timer, which never fires once nothing else holds the loop open.
+  function wakeWaiters() {
+    for (const resolve of waiters) resolve();
+    waiters.clear();
   }
 
   async function runOne(did) {
     // If there's already a compile running for this DID, chain onto it.
     if (running.has(did)) {
       // Mark "re-run after current finishes".
-      running.set(did, running.get(did).then(() => doCompile(did)));
-      return running.get(did);
+      const chained = running.get(did).then(() => doCompile(did)).finally(() => {
+        if (running.get(did) === chained) running.delete(did);
+      });
+      running.set(did, chained);
+      return chained;
     }
     const p = doCompile(did).finally(() => {
-      running.delete(did);
+      // Only clear our own entry: a chained follow-up may have replaced it.
+      if (running.get(did) === p) running.delete(did);
     });
     running.set(did, p);
     return p;
@@ -54,7 +60,7 @@ export function createCompileQueue({ compile, debounceMs = 200, logger = console
       if (!timers.has(did)) {
         pending.delete(did);
       }
-      maybeResolveWaiters();
+      wakeWaiters();
     }
   }
 
@@ -82,7 +88,7 @@ export function createCompileQueue({ compile, debounceMs = 200, logger = console
       return result;
     } finally {
       pending.delete(did);
-      maybeResolveWaiters();
+      wakeWaiters();
     }
   }
 
