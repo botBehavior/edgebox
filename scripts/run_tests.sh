@@ -64,11 +64,11 @@ run_test "runner produces output with sample_input.json" $?
 echo "Test 3: Content validation"
 CONTENT_OK=0
 
-echo "$HAPPY_OUTPUT" | grep -q "<h1>Alice Johnson</h1>" || CONTENT_OK=1
-echo "$HAPPY_OUTPUT" | grep -q "Hello World" || CONTENT_OK=1
-echo "$HAPPY_OUTPUT" | grep -q "On WebAssembly" || CONTENT_OK=1
-echo "$HAPPY_OUTPUT" | grep -q "My Portfolio" || CONTENT_OK=1
-echo "$HAPPY_OUTPUT" | grep -q "GitHub" || CONTENT_OK=1
+grep -q "<h1>Alice Johnson</h1>" <<< "$HAPPY_OUTPUT" || CONTENT_OK=1
+grep -q "Hello World" <<< "$HAPPY_OUTPUT" || CONTENT_OK=1
+grep -q "On WebAssembly" <<< "$HAPPY_OUTPUT" || CONTENT_OK=1
+grep -q "My Portfolio" <<< "$HAPPY_OUTPUT" || CONTENT_OK=1
+grep -q "GitHub" <<< "$HAPPY_OUTPUT" || CONTENT_OK=1
 
 run_test "HTML contains display name, posts, and links" $CONTENT_OK
 
@@ -78,30 +78,30 @@ XSS_OUTPUT=$(node "$ROOT_DIR/runner/run_box.js" "$ROOT_DIR/runner/box.wasm" "$RO
 XSS_OK=0
 
 # Must contain escaped script tag
-echo "$XSS_OUTPUT" | grep -q "&lt;script&gt;" || XSS_OK=1
+grep -q "&lt;script&gt;" <<< "$XSS_OUTPUT" || XSS_OK=1
 
 # Must NOT contain raw script tag
-if echo "$XSS_OUTPUT" | grep -q "<script>"; then
+if grep -q "<script>" <<< "$XSS_OUTPUT"; then
   XSS_OK=1
 fi
 
 # Must NOT contain javascript: in any href (covers mixed case, tab, null, nbsp bypass attempts)
-if echo "$XSS_OUTPUT" | grep -qi 'href="javascript:'; then
+if grep -qi 'href="javascript:' <<< "$XSS_OUTPUT"; then
   XSS_OK=1
 fi
 
 # Must NOT contain data: in any href (covers base64 variant)
-if echo "$XSS_OUTPUT" | grep -qi 'href="data:'; then
+if grep -qi 'href="data:' <<< "$XSS_OUTPUT"; then
   XSS_OK=1
 fi
 
 # Must NOT contain vbscript: in any href
-if echo "$XSS_OUTPUT" | grep -qi 'href="vbscript:'; then
+if grep -qi 'href="vbscript:' <<< "$XSS_OUTPUT"; then
   XSS_OK=1
 fi
 
 # Avatar URL must be sanitized (was javascript:, should be #)
-if echo "$XSS_OUTPUT" | grep -q 'src="javascript:'; then
+if grep -q 'src="javascript:' <<< "$XSS_OUTPUT"; then
   XSS_OK=1
 fi
 
@@ -158,15 +158,15 @@ EMPTY_OK=0
 [ $? -eq 0 ] || EMPTY_OK=1
 
 # Must contain h1 (even if empty)
-echo "$EMPTY_OUTPUT" | grep -q "<h1>" || EMPTY_OK=1
+grep -q "<h1>" <<< "$EMPTY_OUTPUT" || EMPTY_OK=1
 
 # Must NOT contain <section> (no posts)
-if echo "$EMPTY_OUTPUT" | grep -q "<section>"; then
+if grep -q "<section>" <<< "$EMPTY_OUTPUT"; then
   EMPTY_OK=1
 fi
 
 # Must NOT contain <nav> (no links)
-if echo "$EMPTY_OUTPUT" | grep -q "<nav>"; then
+if grep -q "<nav>" <<< "$EMPTY_OUTPUT"; then
   EMPTY_OK=1
 fi
 
@@ -180,13 +180,13 @@ UNICODE_OK=0
 [ $? -eq 0 ] || UNICODE_OK=1
 
 # RTL text preserved
-echo "$UNICODE_OUTPUT" | grep -q "مرحبا" || UNICODE_OK=1
+grep -q "مرحبا" <<< "$UNICODE_OUTPUT" || UNICODE_OK=1
 
 # Emoji preserved
-echo "$UNICODE_OUTPUT" | grep -q "🎉" || UNICODE_OK=1
+grep -q "🎉" <<< "$UNICODE_OUTPUT" || UNICODE_OK=1
 
 # Japanese text preserved
-echo "$UNICODE_OUTPUT" | grep -q "日本語" || UNICODE_OK=1
+grep -q "日本語" <<< "$UNICODE_OUTPUT" || UNICODE_OK=1
 
 run_test "Unicode (RTL, emoji, CJK) preserved" $UNICODE_OK
 
@@ -215,8 +215,8 @@ LARGE_OK=0
 [ $? -eq 0 ] || LARGE_OK=1
 
 # Check first and last post rendered
-echo "$LARGE_OUTPUT" | grep -q "Post 1" || LARGE_OK=1
-echo "$LARGE_OUTPUT" | grep -q "Post 100" || LARGE_OK=1
+grep -q "Post 1" <<< "$LARGE_OUTPUT" || LARGE_OK=1
+grep -q "Post 100" <<< "$LARGE_OUTPUT" || LARGE_OK=1
 
 rm -f "$LARGE_INPUT_FILE"
 
@@ -293,9 +293,9 @@ fi
 echo "Test 13: SSR content"
 SSR_CONTENT_OK=0
 
-echo "$SSR_OUTPUT" | grep -q "Alice Johnson" || SSR_CONTENT_OK=1
-echo "$SSR_OUTPUT" | grep -q "Hello World" || SSR_CONTENT_OK=1
-echo "$SSR_OUTPUT" | grep -q "My Portfolio" || SSR_CONTENT_OK=1
+grep -q "Alice Johnson" <<< "$SSR_OUTPUT" || SSR_CONTENT_OK=1
+grep -q "Hello World" <<< "$SSR_OUTPUT" || SSR_CONTENT_OK=1
+grep -q "My Portfolio" <<< "$SSR_OUTPUT" || SSR_CONTENT_OK=1
 
 run_test "SSR HTML contains display name, posts, and links" $SSR_CONTENT_OK
 
@@ -303,9 +303,9 @@ run_test "SSR HTML contains display name, posts, and links" $SSR_CONTENT_OK
 echo "Test 14: Browser bootstrap"
 BOOTSTRAP_OK=0
 
-echo "$SSR_OUTPUT" | grep -q "edgebox-root" || BOOTSTRAP_OK=1
-echo "$SSR_OUTPUT" | grep -q "edgebox-data" || BOOTSTRAP_OK=1
-echo "$SSR_OUTPUT" | grep -q "browser_runner.js" || BOOTSTRAP_OK=1
+grep -q "edgebox-root" <<< "$SSR_OUTPUT" || BOOTSTRAP_OK=1
+grep -q "edgebox-data" <<< "$SSR_OUTPUT" || BOOTSTRAP_OK=1
+grep -q "browser_runner.js" <<< "$SSR_OUTPUT" || BOOTSTRAP_OK=1
 
 run_test "SSR page includes browser runner bootstrap" $BOOTSTRAP_OK
 
@@ -373,12 +373,12 @@ CLOSE_OK=0
 
 # The SSR page should NOT have a raw </script> that breaks the JSON data block
 # The server escapes < as \u003c in the data block, so </script> becomes \u003c/script>
-if echo "$SSR_CLOSE_OUTPUT" | grep -q '</script><script>alert'; then
+if grep -q '</script><script>alert' <<< "$SSR_CLOSE_OUTPUT"; then
   CLOSE_OK=1
 fi
 
 # Page should still render successfully (not broken HTML)
-echo "$SSR_CLOSE_OUTPUT" | grep -q "<h1>Test User</h1>" || CLOSE_OK=1
+grep -q "<h1>Test User</h1>" <<< "$SSR_CLOSE_OUTPUT" || CLOSE_OK=1
 
 run_test "SSR handles </script> in profile data safely" $CLOSE_OK
 
@@ -387,8 +387,8 @@ echo "Test 19: Security headers"
 HEADERS=$(curl -sI http://localhost:$PORT/@alice 2>/dev/null)
 HEADER_OK=0
 
-echo "$HEADERS" | grep -qi "X-Content-Type-Options: nosniff" || HEADER_OK=1
-echo "$HEADERS" | grep -qi "Content-Type: text/html" || HEADER_OK=1
+grep -qi "X-Content-Type-Options: nosniff" <<< "$HEADERS" || HEADER_OK=1
+grep -qi "Content-Type: text/html" <<< "$HEADERS" || HEADER_OK=1
 
 run_test "Response includes security headers" $HEADER_OK
 
@@ -424,9 +424,9 @@ fi
 echo "Test 22: Generated Box output"
 GEN_HTML=$(node "$ROOT_DIR/runner/run_box.js" "$ROOT_DIR/outputs/_test_gen.wasm" "$ROOT_DIR/inputs/sample_input.json" 2>/dev/null)
 GEN22_OK=0
-echo "$GEN_HTML" | grep -q "Alice Johnson" || GEN22_OK=1
-echo "$GEN_HTML" | grep -q "Hello World" || GEN22_OK=1
-echo "$GEN_HTML" | grep -q "My Portfolio" || GEN22_OK=1
+grep -q "Alice Johnson" <<< "$GEN_HTML" || GEN22_OK=1
+grep -q "Hello World" <<< "$GEN_HTML" || GEN22_OK=1
+grep -q "My Portfolio" <<< "$GEN_HTML" || GEN22_OK=1
 run_test "Generated Box renders display name, posts, links" $GEN22_OK
 
 # --- Tests 23-26 use the compiler module (avoids MSYS path issues with node -e imports) ---
@@ -472,8 +472,8 @@ node -e "
 " > /dev/null 2>&1
 LIMIT_HTML=$(node "$ROOT_DIR/runner/run_box.js" "$ROOT_DIR/data/boxes/_test_limit/box.wasm" "$ROOT_DIR/inputs/sample_input.json" 2>/dev/null)
 LIMIT_OK=0
-echo "$LIMIT_HTML" | grep -q "Hello World" || LIMIT_OK=1
-if echo "$LIMIT_HTML" | grep -q "On WebAssembly"; then
+grep -q "Hello World" <<< "$LIMIT_HTML" || LIMIT_OK=1
+if grep -q "On WebAssembly" <<< "$LIMIT_HTML"; then
   LIMIT_OK=1
 fi
 run_test "Posts limit: 1 of 2 posts rendered" $LIMIT_OK
@@ -496,8 +496,8 @@ node -e "
 " > /dev/null 2>&1
 HIDDEN_HTML=$(node "$ROOT_DIR/runner/run_box.js" "$ROOT_DIR/data/boxes/_test_hidden/box.wasm" "$ROOT_DIR/inputs/sample_input.json" 2>/dev/null)
 HIDDEN_OK=0
-echo "$HIDDEN_HTML" | grep -q "Visible Title" || HIDDEN_OK=1
-if echo "$HIDDEN_HTML" | grep -q "Hidden Content"; then
+grep -q "Visible Title" <<< "$HIDDEN_HTML" || HIDDEN_OK=1
+if grep -q "Hidden Content" <<< "$HIDDEN_HTML"; then
   HIDDEN_OK=1
 fi
 run_test "Hidden bio not rendered" $HIDDEN_OK
@@ -524,8 +524,8 @@ EDITOR_CODE=$(curl -s -o /dev/null -w "%{http_code}" http://localhost:$PORT/@ali
 EDITOR_BODY=$(curl -s http://localhost:$PORT/@alice/edit 2>/dev/null)
 EDITOR_OK=0
 [ "$EDITOR_CODE" = "200" ] || EDITOR_OK=1
-echo "$EDITOR_BODY" | grep -q "dsl-state" || EDITOR_OK=1
-echo "$EDITOR_BODY" | grep -q "Save" || EDITOR_OK=1
+grep -q "dsl-state" <<< "$EDITOR_BODY" || EDITOR_OK=1
+grep -q "Save" <<< "$EDITOR_BODY" || EDITOR_OK=1
 run_test "Editor page serves with layout state" $EDITOR_OK
 
 # --- Test 28: Layout save + compile round-trip ---
@@ -539,7 +539,7 @@ RT_OK=0
 [ "$RT_RESPONSE" = "ok" ] || RT_OK=1
 RT_HTML=$(curl -s http://localhost:$PORT/@alice 2>/dev/null)
 # Link view should appear
-echo "$RT_HTML" | grep -q "example.com" || RT_OK=1
+grep -q "example.com" <<< "$RT_HTML" || RT_OK=1
 # Count articles in rendered HTML (not in JSON data block) — should be 1
 RT_ARTICLES=$(echo "$RT_HTML" | grep -o "<article>" | wc -l | tr -d ' ')
 if [ "$RT_ARTICLES" -ne 1 ]; then
@@ -556,11 +556,11 @@ curl -s -b "$ALICE_COOKIE" --max-time 120 -X POST -H "Content-Type: application/
 echo "Test 29: XSS in generated"
 GEN_XSS=$(node "$ROOT_DIR/runner/run_box.js" "$ROOT_DIR/data/boxes/alice.wasm" "$ROOT_DIR/inputs/xss_input.json" 2>/dev/null)
 GEN_XSS_OK=0
-echo "$GEN_XSS" | grep -q "&lt;script&gt;" || GEN_XSS_OK=1
-if echo "$GEN_XSS" | grep -q "<script>"; then
+grep -q "&lt;script&gt;" <<< "$GEN_XSS" || GEN_XSS_OK=1
+if grep -q "<script>" <<< "$GEN_XSS"; then
   GEN_XSS_OK=1
 fi
-if echo "$GEN_XSS" | grep -qi 'href="javascript:'; then
+if grep -qi 'href="javascript:' <<< "$GEN_XSS"; then
   GEN_XSS_OK=1
 fi
 run_test "Generated Box escapes XSS vectors" $GEN_XSS_OK
@@ -596,9 +596,9 @@ node -e "
 " > /dev/null 2>&1
 GRID_HTML=$(node "$ROOT_DIR/runner/run_box.js" "$ROOT_DIR/data/boxes/_test_gridbox/box.wasm" "$ROOT_DIR/inputs/sample_input.json" 2>/dev/null)
 GRID_OK=0
-echo "$GRID_HTML" | grep -q "display:grid" || GRID_OK=1
-echo "$GRID_HTML" | grep -q "grid-column:1/span 12" || GRID_OK=1
-echo "$GRID_HTML" | grep -q "grid-column:7/span 6" || GRID_OK=1
+grep -q "display:grid" <<< "$GRID_HTML" || GRID_OK=1
+grep -q "grid-column:1/span 12" <<< "$GRID_HTML" || GRID_OK=1
+grep -q "grid-column:7/span 6" <<< "$GRID_HTML" || GRID_OK=1
 run_test "Grid layout compiles with CSS Grid output" $GRID_OK
 
 # --- Test 32: Old layout backward compat ---
@@ -615,10 +615,10 @@ node -e "
 OLD_HTML=$(node "$ROOT_DIR/runner/run_box.js" "$ROOT_DIR/data/boxes/_test_oldformat/box.wasm" "$ROOT_DIR/inputs/sample_input.json" 2>/dev/null)
 OLD_OK=0
 # Should NOT have grid (no grid field in spec)
-if echo "$OLD_HTML" | grep -q "display:grid"; then
+if grep -q "display:grid" <<< "$OLD_HTML"; then
   OLD_OK=1
 fi
-echo "$OLD_HTML" | grep -q "Title" || OLD_OK=1
+grep -q "Title" <<< "$OLD_HTML" || OLD_OK=1
 run_test "Old format produces flat HTML (no grid)" $OLD_OK
 
 # --- Test 33: Image View renders ---
@@ -635,7 +635,7 @@ node -e "
 " > /dev/null 2>&1
 IMG_HTML=$(node "$ROOT_DIR/runner/run_box.js" "$ROOT_DIR/data/boxes/_test_imgview/box.wasm" "$ROOT_DIR/inputs/sample_input.json" 2>/dev/null)
 IMG_OK=0
-echo "$IMG_HTML" | grep -q 'src="https://example.com/photo.jpg"' || IMG_OK=1
+grep -q 'src="https://example.com/photo.jpg"' <<< "$IMG_HTML" || IMG_OK=1
 run_test "Image View renders with URL" $IMG_OK
 
 # --- Test 34: Image XSS blocked ---
@@ -653,7 +653,7 @@ node -e "
 IMGXSS_HTML=$(node "$ROOT_DIR/runner/run_box.js" "$ROOT_DIR/data/boxes/_test_imgxss/box.wasm" "$ROOT_DIR/inputs/sample_input.json" 2>/dev/null)
 IMGXSS_OK=0
 # Dangerous URL should either be sanitized to src="#" or img omitted entirely
-if echo "$IMGXSS_HTML" | grep -q 'javascript:'; then
+if grep -q 'javascript:' <<< "$IMGXSS_HTML"; then
   IMGXSS_OK=1
 fi
 run_test "Image XSS: javascript: URL sanitized to #" $IMGXSS_OK
@@ -672,7 +672,7 @@ node -e "
 " > /dev/null 2>&1
 TXT_HTML=$(node "$ROOT_DIR/runner/run_box.js" "$ROOT_DIR/data/boxes/_test_txtview/box.wasm" "$ROOT_DIR/inputs/sample_input.json" 2>/dev/null)
 TXT_OK=0
-echo "$TXT_HTML" | grep -q "Hello from grid" || TXT_OK=1
+grep -q "Hello from grid" <<< "$TXT_HTML" || TXT_OK=1
 run_test "Text View renders content" $TXT_OK
 
 # --- Test 36: Text XSS blocked ---
@@ -689,8 +689,8 @@ node -e "
 " > /dev/null 2>&1
 TXTXSS_HTML=$(node "$ROOT_DIR/runner/run_box.js" "$ROOT_DIR/data/boxes/_test_txtxss/box.wasm" "$ROOT_DIR/inputs/sample_input.json" 2>/dev/null)
 TXTXSS_OK=0
-echo "$TXTXSS_HTML" | grep -q "&lt;script&gt;" || TXTXSS_OK=1
-if echo "$TXTXSS_HTML" | grep -q "<script>alert"; then
+grep -q "&lt;script&gt;" <<< "$TXTXSS_HTML" || TXTXSS_OK=1
+if grep -q "<script>alert" <<< "$TXTXSS_HTML"; then
   TXTXSS_OK=1
 fi
 run_test "Text XSS: script tag escaped" $TXTXSS_OK
@@ -730,8 +730,8 @@ run_test "Out-of-bounds column rejected" $?
 echo "Test 39: Editor view types"
 EDITOR_HTML=$(curl -s http://localhost:$PORT/@alice/edit 2>/dev/null)
 EDITOR39_OK=0
-echo "$EDITOR_HTML" | grep -q 'image' || EDITOR39_OK=1
-echo "$EDITOR_HTML" | grep -qi 'text' || EDITOR39_OK=1
+grep -q 'image' <<< "$EDITOR_HTML" || EDITOR39_OK=1
+grep -qi 'text' <<< "$EDITOR_HTML" || EDITOR39_OK=1
 run_test "Editor dropdown includes image and text" $EDITOR39_OK
 
 # --- Test 40: Grid round-trip ---
@@ -742,8 +742,8 @@ RT40_RESPONSE=$(curl -s -b "$ALICE_COOKIE" --max-time 120 -X POST -H "Content-Ty
 RT40_OK=0
 [ "$RT40_RESPONSE" = "ok" ] || RT40_OK=1
 RT40_HTML=$(curl -s http://localhost:$PORT/@alice 2>/dev/null)
-echo "$RT40_HTML" | grep -q "display:grid" || RT40_OK=1
-echo "$RT40_HTML" | grep -q "Left column" || RT40_OK=1
+grep -q "display:grid" <<< "$RT40_HTML" || RT40_OK=1
+grep -q "Left column" <<< "$RT40_HTML" || RT40_OK=1
 run_test "Grid round-trip: POST grid layout → CSS Grid in output" $RT40_OK
 
 # Restore alice to default layout
@@ -764,7 +764,7 @@ REG_HEADERS=$(curl -s -D - -o /dev/null -X POST \
   -d "username=testuser42&password=testpass" \
   "http://localhost:$PORT/auth/register" 2>/dev/null)
 REG_OK=0
-echo "$REG_HEADERS" | grep -qi "Set-Cookie" || REG_OK=1
+grep -qi "Set-Cookie" <<< "$REG_HEADERS" || REG_OK=1
 [ -f "$ROOT_DIR/data/users/testuser42.json" ] || REG_OK=1
 [ -f "$ROOT_DIR/data/profiles/testuser42.json" ] || REG_OK=1
 run_test "Register creates user + profile" $REG_OK
@@ -775,8 +775,8 @@ LOGIN42=$(curl -s -D - -o /dev/null -X POST \
   -d "username=alice&password=password" \
   "http://localhost:$PORT/auth/login" 2>/dev/null)
 LOGIN42_OK=0
-echo "$LOGIN42" | grep -qi "Set-Cookie" || LOGIN42_OK=1
-echo "$LOGIN42" | grep -q "/@alice" || LOGIN42_OK=1
+grep -qi "Set-Cookie" <<< "$LOGIN42" || LOGIN42_OK=1
+grep -q "/@alice" <<< "$LOGIN42" || LOGIN42_OK=1
 run_test "Login returns cookie + redirects" $LOGIN42_OK
 
 # --- Test 43: Bad password rejected ---
@@ -785,17 +785,17 @@ BAD_LOGIN=$(curl -s -D - -o /dev/null -X POST \
   -d "username=alice&password=wrong" \
   "http://localhost:$PORT/auth/login" 2>/dev/null)
 BAD_OK=0
-if echo "$BAD_LOGIN" | grep -q "/@alice"; then
+if grep -q "/@alice" <<< "$BAD_LOGIN"; then
   BAD_OK=1
 fi
-echo "$BAD_LOGIN" | grep -q "/login" || BAD_OK=1
+grep -q "/login" <<< "$BAD_LOGIN" || BAD_OK=1
 run_test "Bad password redirects to login" $BAD_OK
 
 # --- Test 44: viewer.isOwner from session ---
 echo "Test 44: isOwner"
 OWNER_HTML=$(curl -s -b "$ALICE_COOKIE" http://localhost:$PORT/@alice 2>/dev/null)
 OWNER_OK=0
-echo "$OWNER_HTML" | grep -q '"isOwner":true' || OWNER_OK=1
+grep -q '"isOwner":true' <<< "$OWNER_HTML" || OWNER_OK=1
 run_test "viewer.isOwner true when logged in as owner" $OWNER_OK
 
 # --- Test 45: Edit protection (no auth) ---
@@ -829,23 +829,23 @@ fi
 echo "Test 47: Nav bar"
 NAV_HTML=$(curl -s http://localhost:$PORT/@alice 2>/dev/null)
 NAV_OK=0
-echo "$NAV_HTML" | grep -q 'id="edgebox-nav"' || NAV_OK=1
+grep -q 'id="edgebox-nav"' <<< "$NAV_HTML" || NAV_OK=1
 run_test "Nav bar present on profile page" $NAV_OK
 
 # --- Test 48: SPA shell on login ---
 echo "Test 48: SPA shell on login"
 LOGIN_HTML=$(curl -s http://localhost:$PORT/login 2>/dev/null)
 LOGIN_SPA_OK=0
-echo "$LOGIN_HTML" | grep -q 'app-content' || LOGIN_SPA_OK=1
-echo "$LOGIN_HTML" | grep -q 'app.js' || LOGIN_SPA_OK=1
+grep -q 'app-content' <<< "$LOGIN_HTML" || LOGIN_SPA_OK=1
+grep -q 'app.js' <<< "$LOGIN_HTML" || LOGIN_SPA_OK=1
 run_test "Login page has SPA shell (app-content + app.js)" $LOGIN_SPA_OK
 
 # --- Test 49: Feed shows posts ---
 echo "Test 49: Feed posts"
 FEED_HTML=$(curl -s http://localhost:$PORT/feed 2>/dev/null)
 FEED_OK=0
-echo "$FEED_HTML" | grep -q "Hello World" || FEED_OK=1
-echo "$FEED_HTML" | grep -q "On WebAssembly" || FEED_OK=1
+grep -q "Hello World" <<< "$FEED_HTML" || FEED_OK=1
+grep -q "On WebAssembly" <<< "$FEED_HTML" || FEED_OK=1
 run_test "Feed shows alice's posts" $FEED_OK
 
 # --- Test 50: Feed post creation ---
@@ -855,7 +855,7 @@ curl -s -b "$ALICE_COOKIE" -X POST \
   "http://localhost:$PORT/feed" > /dev/null 2>&1
 FEED_AFTER=$(curl -s http://localhost:$PORT/feed 2>/dev/null)
 CREATE_OK=0
-echo "$FEED_AFTER" | grep -q "Test Post From Suite" || CREATE_OK=1
+grep -q "Test Post From Suite" <<< "$FEED_AFTER" || CREATE_OK=1
 run_test "Post creation appears in feed" $CREATE_OK
 
 # Cleanup test users and artifacts
@@ -906,9 +906,9 @@ FB_TEST_INPUT='{"_version":"1","profile":{"username":"test","displayName":"Test"
 echo "$FB_TEST_INPUT" > "$ROOT_DIR/outputs/_fb_test.json"
 FB_OUTPUT=$(node "$ROOT_DIR/runner/run_box.js" "$ROOT_DIR/data/boxes/_feedbox.wasm" "$ROOT_DIR/outputs/_fb_test.json" 2>/dev/null)
 FB_RENDER_OK=0
-echo "$FB_OUTPUT" | grep -q "Test Post" || FB_RENDER_OK=1
-echo "$FB_OUTPUT" | grep -q "@alice" || FB_RENDER_OK=1
-echo "$FB_OUTPUT" | grep -q "post-form" || FB_RENDER_OK=1
+grep -q "Test Post" <<< "$FB_OUTPUT" || FB_RENDER_OK=1
+grep -q "@alice" <<< "$FB_OUTPUT" || FB_RENDER_OK=1
+grep -q "post-form" <<< "$FB_OUTPUT" || FB_RENDER_OK=1
 rm -f "$ROOT_DIR/outputs/_fb_test.json"
 run_test "FeedBox renders posts with attribution" $FB_RENDER_OK
 
@@ -949,8 +949,8 @@ rm -f "$ROOT_DIR/data/subscriptions/_test_agg55.json"
 echo "Test 56: Feed via FeedBox"
 FEED_HTML=$(curl -s -b "$ALICE_COOKIE" http://localhost:$PORT/feed 2>/dev/null)
 FEED56_OK=0
-echo "$FEED_HTML" | grep -q "Hello World" || FEED56_OK=1
-echo "$FEED_HTML" | grep -q "@alice" || FEED56_OK=1
+grep -q "Hello World" <<< "$FEED_HTML" || FEED56_OK=1
+grep -q "@alice" <<< "$FEED_HTML" || FEED56_OK=1
 run_test "Feed page renders via FeedBox Wasm" $FEED56_OK
 
 # --- Test 57: Subscribe/unsubscribe routes ---
@@ -983,9 +983,9 @@ echo "Test 58: Feed filtering"
 # _test_sub57 was cleaned up; use alice's feed which is subscribed to self only
 FEED58_HTML=$(curl -s -b "$ALICE_COOKIE" http://localhost:$PORT/feed 2>/dev/null)
 FEED58_OK=0
-echo "$FEED58_HTML" | grep -q "Hello World" || FEED58_OK=1
+grep -q "Hello World" <<< "$FEED58_HTML" || FEED58_OK=1
 # Alice should see her own posts (subscribed to self)
-echo "$FEED58_HTML" | grep -q "Following:" || FEED58_OK=1
+grep -q "Following:" <<< "$FEED58_HTML" || FEED58_OK=1
 run_test "Feed shows subscribed posts" $FEED58_OK
 
 # --- Test 59: XSS in FeedBox ---
@@ -996,8 +996,8 @@ curl -s -b "$ALICE_COOKIE" -X POST \
   "http://localhost:$PORT/feed" > /dev/null 2>&1
 FEED59_HTML=$(curl -s -b "$ALICE_COOKIE" http://localhost:$PORT/feed 2>/dev/null)
 XSS59_OK=0
-echo "$FEED59_HTML" | grep -q "&lt;script&gt;" || XSS59_OK=1
-if echo "$FEED59_HTML" | grep -q "<script>alert"; then
+grep -q "&lt;script&gt;" <<< "$FEED59_HTML" || XSS59_OK=1
+if grep -q "<script>alert" <<< "$FEED59_HTML"; then
   XSS59_OK=1
 fi
 run_test "FeedBox escapes XSS in post titles" $XSS59_OK
@@ -1010,7 +1010,7 @@ BTN60_LOGIN=$(curl -s -D - -o /dev/null -X POST -d "username=_test_btn60&passwor
 BTN60_SESSION=$(echo "$BTN60_LOGIN" | grep -i Set-Cookie | sed 's/.*session=\([^;]*\).*/\1/' | head -1)
 BTN60_HTML=$(curl -s -b "session=$BTN60_SESSION" http://localhost:$PORT/@alice 2>/dev/null)
 BTN60_OK=0
-echo "$BTN60_HTML" | grep -q "Subscribe to" || BTN60_OK=1
+grep -q "Subscribe to" <<< "$BTN60_HTML" || BTN60_OK=1
 run_test "Subscribe button on other user's profile" $BTN60_OK
 rm -f "$ROOT_DIR/data/users/_test_btn60.json" "$ROOT_DIR/data/profiles/_test_btn60.json" "$ROOT_DIR/data/subscriptions/_test_btn60.json"
 
@@ -1113,33 +1113,33 @@ run_test "Music View compiles successfully" $?
 echo "Test 66: Music rendering"
 MUSIC_HTML=$(node "$ROOT_DIR/runner/run_box.js" "$ROOT_DIR/data/boxes/_test_music65/box.wasm" "$ROOT_DIR/inputs/sample_input.json" 2>/dev/null)
 M66_OK=0
-echo "$MUSIC_HTML" | grep -q "data-audio-src" || M66_OK=1
-echo "$MUSIC_HTML" | grep -q 'data-audio-state="paused"' || M66_OK=1
-echo "$MUSIC_HTML" | grep -q 'data-audio-action="toggle"' || M66_OK=1
-echo "$MUSIC_HTML" | grep -q "Test Song" || M66_OK=1
-echo "$MUSIC_HTML" | grep -q "Test Artist" || M66_OK=1
+grep -q "data-audio-src" <<< "$MUSIC_HTML" || M66_OK=1
+grep -q 'data-audio-state="paused"' <<< "$MUSIC_HTML" || M66_OK=1
+grep -q 'data-audio-action="toggle"' <<< "$MUSIC_HTML" || M66_OK=1
+grep -q "Test Song" <<< "$MUSIC_HTML" || M66_OK=1
+grep -q "Test Artist" <<< "$MUSIC_HTML" || M66_OK=1
 run_test "Music View renders data attributes + metadata" $M66_OK
 
 # --- Test 67: Browser runner has audio module ---
 echo "Test 67: Audio module"
 BR_JS=$(curl -s http://localhost:$PORT/runner/browser_runner.js 2>/dev/null)
 M67_OK=0
-echo "$BR_JS" | grep -q "initAudioPlayers" || M67_OK=1
-echo "$BR_JS" | grep -q "cleanupAudio" || M67_OK=1
+grep -q "initAudioPlayers" <<< "$BR_JS" || M67_OK=1
+grep -q "cleanupAudio" <<< "$BR_JS" || M67_OK=1
 run_test "Browser runner contains audio module" $M67_OK
 
 # --- Test 68: Single stream enforcement ---
 echo "Test 68: Single stream"
 M68_OK=0
-echo "$BR_JS" | grep -q "_activeAudio" || M68_OK=1
-echo "$BR_JS" | grep -q "box-assets" || M68_OK=1
+grep -q "_activeAudio" <<< "$BR_JS" || M68_OK=1
+grep -q "box-assets" <<< "$BR_JS" || M68_OK=1
 run_test "Audio module enforces single stream + URL validation" $M68_OK
 
 # --- Test 69: Editor includes music ---
 echo "Test 69: Editor music"
 EDITOR_HTML=$(curl -s -b "$ALICE_COOKIE" http://localhost:$PORT/@alice/edit 2>/dev/null)
 M69_OK=0
-echo "$EDITOR_HTML" | grep -qi 'music' || M69_OK=1
+grep -qi 'music' <<< "$EDITOR_HTML" || M69_OK=1
 run_test "Editor dropdown includes music type" $M69_OK
 
 # --- Test 70: Music validation ---
@@ -1249,9 +1249,9 @@ run_test "Audio player: toggle produces play/pause commands" $?
 echo "Test 77: Actor support"
 BR_JS2=$(curl -s http://localhost:$PORT/runner/browser_runner.js 2>/dev/null)
 A77_OK=0
-echo "$BR_JS2" | grep -q "initActors" || A77_OK=1
-echo "$BR_JS2" | grep -q "processCommands" || A77_OK=1
-echo "$BR_JS2" | grep -q "data-actor" || A77_OK=1
+grep -q "initActors" <<< "$BR_JS2" || A77_OK=1
+grep -q "processCommands" <<< "$BR_JS2" || A77_OK=1
+grep -q "data-actor" <<< "$BR_JS2" || A77_OK=1
 run_test "Browser runner has Actor mounting + commands" $A77_OK
 
 # --- Test 78: Actor wasm served via box-assets ---
@@ -1280,15 +1280,15 @@ node -e "
 " > /dev/null 2>&1
 A79_HTML=$(node "$ROOT_DIR/runner/run_box.js" "$ROOT_DIR/data/boxes/_test_actor79/box.wasm" "$ROOT_DIR/inputs/sample_input.json" 2>/dev/null)
 A79_OK=0
-echo "$A79_HTML" | grep -q 'data-actor="tictactoe"' || A79_OK=1
-echo "$A79_HTML" | grep -q 'data-actor-user' || A79_OK=1
+grep -q 'data-actor="tictactoe"' <<< "$A79_HTML" || A79_OK=1
+grep -q 'data-actor-user' <<< "$A79_HTML" || A79_OK=1
 run_test "Actor layout node renders data-actor mount point" $A79_OK
 
 # --- Test 80: Editor includes actor type ---
 echo "Test 80: Editor actor"
 EDITOR80=$(curl -s -b "$ALICE_COOKIE" http://localhost:$PORT/@alice/edit 2>/dev/null)
 A80_OK=0
-echo "$EDITOR80" | grep -qi 'actor' || A80_OK=1
+grep -qi 'actor' <<< "$EDITOR80" || A80_OK=1
 run_test "Editor dropdown includes actor type" $A80_OK
 
 # Cleanup Phase 4C test artifacts
@@ -1348,7 +1348,7 @@ MATTER_RESULT=$(curl -s -b "$ALICE_COOKIE" -X POST -H "Content-Type: application
   -d '{"type":"text","title":"Test Matter 84","content":"API test"}' \
   http://localhost:$PORT/api/matter 2>/dev/null)
 M84_OK=0
-echo "$MATTER_RESULT" | grep -q '"ok":true' || M84_OK=1
+grep -q '"ok":true' <<< "$MATTER_RESULT" || M84_OK=1
 run_test "/api/matter creates post" $M84_OK
 
 # --- Test 85: /api/matter requires auth ---
@@ -1366,8 +1366,8 @@ fi
 echo "Test 86: Feed compose"
 FEED86=$(curl -s -b "$ALICE_COOKIE" http://localhost:$PORT/feed 2>/dev/null)
 F86_OK=0
-echo "$FEED86" | grep -q 'data-actor="compose"' || F86_OK=1
-echo "$FEED86" | grep -q 'actor_runtime' || F86_OK=1
+grep -q 'data-actor="compose"' <<< "$FEED86" || F86_OK=1
+grep -q 'actor_runtime' <<< "$FEED86" || F86_OK=1
 run_test "Feed page has compose Actor mount + runtime" $F86_OK
 
 # --- Test 87: Tic-tac-toe emits game result ---
@@ -1403,7 +1403,7 @@ run_test "Tic-tac-toe emits game-result on win" $?
 echo "Test 88: Matter in feed"
 FEED88=$(curl -s -b "$ALICE_COOKIE" http://localhost:$PORT/feed 2>/dev/null)
 F88_OK=0
-echo "$FEED88" | grep -q "Test Matter 84" || F88_OK=1
+grep -q "Test Matter 84" <<< "$FEED88" || F88_OK=1
 run_test "Published matter appears in feed" $F88_OK
 
 # Restore alice profile
@@ -1447,9 +1447,9 @@ node -e "
 " > /dev/null 2>&1
 T89_HTML=$(node "$ROOT_DIR/runner/run_box.js" "$ROOT_DIR/data/boxes/_test_theme89/box.wasm" "$ROOT_DIR/inputs/sample_input.json" 2>/dev/null)
 T89_OK=0
-echo "$T89_HTML" | grep -q "\-\-box-bg" || T89_OK=1
-echo "$T89_HTML" | grep -q "#ff6600" || T89_OK=1
-echo "$T89_HTML" | grep -q "#1a1a2e" || T89_OK=1
+grep -q "\-\-box-bg" <<< "$T89_HTML" || T89_OK=1
+grep -q "#ff6600" <<< "$T89_HTML" || T89_OK=1
+grep -q "#1a1a2e" <<< "$T89_HTML" || T89_OK=1
 run_test "Theme generates CSS custom properties" $T89_OK
 
 # --- Test 90: Background image ---
@@ -1485,9 +1485,9 @@ node -e "
 " > /dev/null 2>&1
 S91_HTML=$(node "$ROOT_DIR/runner/run_box.js" "$ROOT_DIR/data/boxes/_test_style91/box.wasm" "$ROOT_DIR/inputs/sample_input.json" 2>/dev/null)
 S91_OK=0
-echo "$S91_HTML" | grep -q "background:#ff0000" || S91_OK=1
-echo "$S91_HTML" | grep -q "padding:2rem" || S91_OK=1
-echo "$S91_HTML" | grep -q "border-radius:16px" || S91_OK=1
+grep -q "background:#ff0000" <<< "$S91_HTML" || S91_OK=1
+grep -q "padding:2rem" <<< "$S91_HTML" || S91_OK=1
+grep -q "border-radius:16px" <<< "$S91_HTML" || S91_OK=1
 run_test "Per-View style generates inline CSS" $S91_OK
 
 # --- Test 92: Preset defaults ---
@@ -1525,8 +1525,8 @@ run_test "No theme = no style block (backward compat)" $?
 echo "Test 94: Theme panel"
 EDITOR94=$(curl -s -b "$ALICE_COOKIE" http://localhost:$PORT/@alice/edit 2>/dev/null)
 T94_OK=0
-echo "$EDITOR94" | grep -q "theme-panel" || T94_OK=1
-echo "$EDITOR94" | grep -q "Theme Settings" || T94_OK=1
+grep -q "theme-panel" <<< "$EDITOR94" || T94_OK=1
+grep -q "Theme Settings" <<< "$EDITOR94" || T94_OK=1
 run_test "Editor has collapsible theme panel" $T94_OK
 
 # --- Test 95: Style panel in editor ---
@@ -1535,8 +1535,8 @@ echo "Test 95: Style panel"
 # Check that the DSLBox JS contains setViewStyle function
 EDITOR95=$(curl -s -b "$ALICE_COOKIE" http://localhost:$PORT/@alice/edit 2>/dev/null)
 T95_OK=0
-echo "$EDITOR95" | grep -q "setViewStyle" || T95_OK=1
-echo "$EDITOR95" | grep -q "style-section" || T95_OK=1
+grep -q "setViewStyle" <<< "$EDITOR95" || T95_OK=1
+grep -q "style-section" <<< "$EDITOR95" || T95_OK=1
 run_test "Editor has per-View style controls" $T95_OK
 
 # --- Test 96: Theme XSS protection ---
@@ -1583,7 +1583,7 @@ echo "Test 97: Signal join"
 SIG97=$(curl -s -b "$ALICE_COOKIE" -X POST -H "Content-Type: application/json" \
   -d '{"room":"test-97"}' http://localhost:$PORT/api/signal/join 2>/dev/null)
 S97_OK=0
-echo "$SIG97" | grep -q '"ok":true' || S97_OK=1
+grep -q '"ok":true' <<< "$SIG97" || S97_OK=1
 run_test "Signal join returns ok" $S97_OK
 
 # --- Test 98: SSE events endpoint ---
@@ -1601,17 +1601,17 @@ SIG99=$(curl -s -b "$ALICE_COOKIE" -X POST -H "Content-Type: application/json" \
   -d '{"room":"test-99","type":"offer","payload":{"sdp":"test"}}' \
   http://localhost:$PORT/api/signal/send 2>/dev/null)
 S99_OK=0
-echo "$SIG99" | grep -q '"ok":true' || S99_OK=1
+grep -q '"ok":true' <<< "$SIG99" || S99_OK=1
 run_test "Signal send relays message" $S99_OK
 
 # --- Test 100: Browser runner has P2P ---
 echo "Test 100: P2P module"
 BR100=$(curl -s http://localhost:$PORT/runner/browser_runner.js 2>/dev/null)
 P100_OK=0
-echo "$BR100" | grep -q "handlePeerConnect" || P100_OK=1
-echo "$BR100" | grep -q "peer.connect" || P100_OK=1
-echo "$BR100" | grep -q "RTCPeerConnection" || P100_OK=1
-echo "$BR100" | grep -q "DataChannel" || P100_OK=1
+grep -q "handlePeerConnect" <<< "$BR100" || P100_OK=1
+grep -q "peer.connect" <<< "$BR100" || P100_OK=1
+grep -q "RTCPeerConnection" <<< "$BR100" || P100_OK=1
+grep -q "DataChannel" <<< "$BR100" || P100_OK=1
 run_test "Browser runner has P2P module" $P100_OK
 
 # --- Test 101: Tic-tac-toe mode select ---
@@ -1708,20 +1708,20 @@ run_test "MarketplaceBox valid (no imports, <200KB)" $MKT_VALID
 # --- Test 107: Catalog API returns empty ---
 echo "Test 107: Catalog API"
 CATALOG_RESP=$(curl -s http://localhost:$PORT/api/marketplace/catalog 2>/dev/null)
-echo "$CATALOG_RESP" | grep -q '"items"' 2>/dev/null
+grep -q '"items"' <<< "$CATALOG_RESP" 2>/dev/null
 run_test "GET /api/marketplace/catalog returns items" $?
 
 # --- Test 108: Marketplace page renders ---
 echo "Test 108: Marketplace page"
 MKT_PAGE=$(curl -s http://localhost:$PORT/marketplace 2>/dev/null)
 MKT_OK=0
-echo "$MKT_PAGE" | grep -q "mkt-grid" || MKT_OK=1
-echo "$MKT_PAGE" | grep -q "Explore" || MKT_OK=1
+grep -q "mkt-grid" <<< "$MKT_PAGE" || MKT_OK=1
+grep -q "Explore" <<< "$MKT_PAGE" || MKT_OK=1
 run_test "GET /marketplace returns HTML with catalog grid" $MKT_OK
 
 # --- Test 109: Nav bar has Explore link ---
 echo "Test 109: Nav Explore link"
-echo "$MKT_PAGE" | grep -q 'href="/marketplace"' 2>/dev/null
+grep -q 'href="/marketplace"' <<< "$MKT_PAGE" 2>/dev/null
 run_test "Nav bar includes Explore link" $?
 
 # --- Test 110: Publish requires auth ---
@@ -1755,7 +1755,7 @@ if [ -f "$TTT_WASM" ]; then
     -F "tags=game,multiplayer" \
     -F "wasm=@$TTT_WASM_W;type=application/wasm" \
     http://localhost:$PORT/api/marketplace/publish 2>/dev/null)
-  echo "$PUB_RESP" | grep -q '"ok":true'
+  grep -q '"ok":true' <<< "$PUB_RESP"
   run_test "Publish actor with valid wasm creates catalog entry" $?
 else
   echo "  [SKIP] tictactoe.wasm not found"
@@ -1765,7 +1765,7 @@ fi
 # --- Test 113: Catalog now has the published item ---
 echo "Test 113: Catalog has item"
 CATALOG_AFTER=$(curl -s http://localhost:$PORT/api/marketplace/catalog 2>/dev/null)
-echo "$CATALOG_AFTER" | grep -q '"id":"tictactoe"'
+grep -q '"id":"tictactoe"' <<< "$CATALOG_AFTER"
 run_test "Catalog contains published actor" $?
 
 # --- Test 114: Install actor ---
@@ -1775,19 +1775,19 @@ INST_RESP=$(curl -s -X POST \
   -H "Content-Type: application/json" \
   -d '{"id":"tictactoe","author":"alice"}' \
   http://localhost:$PORT/api/marketplace/install 2>/dev/null)
-echo "$INST_RESP" | grep -q '"ok":true'
+grep -q '"ok":true' <<< "$INST_RESP"
 run_test "Install actor copies wasm and updates manifest" $?
 
 # --- Test 115: Install increments count ---
 echo "Test 115: Install count"
 CATALOG_INST=$(curl -s http://localhost:$PORT/api/marketplace/catalog 2>/dev/null)
-echo "$CATALOG_INST" | grep -q '"installs":1'
+grep -q '"installs":1' <<< "$CATALOG_INST"
 run_test "Install increments install count" $?
 
 # --- Test 116: Marketplace page shows installed actor ---
 echo "Test 116: Marketplace shows actor"
 MKT_WITH_ACTOR=$(curl -s -H "Cookie: session=$SESSION_COOKIE" http://localhost:$PORT/marketplace 2>/dev/null)
-echo "$MKT_WITH_ACTOR" | grep -q "Tic-Tac-Toe"
+grep -q "Tic-Tac-Toe" <<< "$MKT_WITH_ACTOR"
 run_test "Marketplace page displays published actor" $?
 
 # --- Test 117: Publish rejects oversized wasm ---
@@ -1803,7 +1803,7 @@ BIG_RESP=$(curl -s -X POST \
   -F "name=Big" \
   -F "wasm=@$TMPBIG;type=application/wasm" \
   http://localhost:$PORT/api/marketplace/publish 2>/dev/null)
-echo "$BIG_RESP" | grep -q '"ok":false'
+grep -q '"ok":false' <<< "$BIG_RESP"
 run_test "Publish rejects oversized wasm (>512KB)" $?
 rm -f /tmp/big.wasm
 
@@ -1817,7 +1817,7 @@ FAKE_RESP=$(curl -s -X POST \
   -F "name=Fake" \
   -F "wasm=@$TMPFAKE;type=application/wasm" \
   http://localhost:$PORT/api/marketplace/publish 2>/dev/null)
-echo "$FAKE_RESP" | grep -q '"ok":false'
+grep -q '"ok":false' <<< "$FAKE_RESP"
 run_test "Publish rejects non-wasm binary" $?
 rm -f /tmp/fake.wasm
 
@@ -1834,8 +1834,8 @@ XSS_RESP=$(curl -s -X POST \
   http://localhost:$PORT/api/marketplace/publish 2>/dev/null)
 MKT_XSS=$(curl -s http://localhost:$PORT/marketplace 2>/dev/null)
 MKT_XSS_OK=0
-echo "$MKT_XSS" | grep -q '<script>alert' && MKT_XSS_OK=1
-echo "$MKT_XSS" | grep -q 'onerror=alert' && MKT_XSS_OK=1
+grep -q '<script>alert' <<< "$MKT_XSS" && MKT_XSS_OK=1
+grep -q 'onerror=alert' <<< "$MKT_XSS" && MKT_XSS_OK=1
 run_test "Marketplace escapes XSS in actor names/descriptions" $MKT_XSS_OK
 
 # --- Test 120: Serve published wasm ---
@@ -1850,13 +1850,13 @@ echo "Test 121: Unpublish"
 UNPUB_RESP=$(curl -s -X POST \
   -H "Cookie: session=$SESSION_COOKIE" \
   http://localhost:$PORT/api/marketplace/unpublish/tictactoe 2>/dev/null)
-echo "$UNPUB_RESP" | grep -q '"ok":true'
+grep -q '"ok":true' <<< "$UNPUB_RESP"
 run_test "Unpublish sets actor to private (keeps in bundle)" $?
 
 # Verify actor still exists in manifest after unpublish
 cd "$ROOT_DIR"
 UNPUB_MANIFEST=$(cat data/boxes/alice/manifest.json 2>/dev/null)
-echo "$UNPUB_MANIFEST" | grep -q '"tictactoe"'
+grep -q '"tictactoe"' <<< "$UNPUB_MANIFEST"
 run_test "Unpublished actor still in manifest" $?
 
 # Reset visibility back to public for subsequent tests
@@ -1885,9 +1885,9 @@ run_test "app.js static file served (200)" $?
 echo "Test 123: SPA shell"
 SPA_HTML=$(curl -s http://localhost:$PORT/@alice 2>/dev/null)
 SPA_OK=0
-echo "$SPA_HTML" | grep -q 'id="app-content"' || SPA_OK=1
-echo "$SPA_HTML" | grep -q '/app-content' || SPA_OK=1
-echo "$SPA_HTML" | grep -q 'app.js' || SPA_OK=1
+grep -q 'id="app-content"' <<< "$SPA_HTML" || SPA_OK=1
+grep -q '/app-content' <<< "$SPA_HTML" || SPA_OK=1
+grep -q 'app.js' <<< "$SPA_HTML" || SPA_OK=1
 run_test "SSR pages have #app-content wrapper and app.js" $SPA_OK
 
 # --- Test 124: Presence SSE requires auth ---
@@ -1899,7 +1899,7 @@ run_test "Presence SSE requires auth (401)" $?
 # --- Test 125: Presence catalog endpoint ---
 echo "Test 125: Presence catalog"
 PRES_CAT=$(curl -s http://localhost:$PORT/api/presence/catalog 2>/dev/null)
-echo "$PRES_CAT" | grep -q '"items"'
+grep -q '"items"' <<< "$PRES_CAT"
 run_test "Presence catalog returns JSON with items" $?
 
 # --- Test 126: Seed request requires auth ---
@@ -1913,7 +1913,7 @@ run_test "Seed request requires auth (401)" $?
 # --- Test 127: User data embedded when authenticated ---
 echo "Test 127: User data embed"
 AUTH_PAGE=$(curl -s -H "Cookie: session=$SESSION_COOKIE" http://localhost:$PORT/@alice 2>/dev/null)
-echo "$AUTH_PAGE" | grep -q 'edgebox-user'
+grep -q 'edgebox-user' <<< "$AUTH_PAGE"
 run_test "Authenticated pages embed edgebox-user data" $?
 
 # --- Test 128: dist user exists ---
@@ -1928,9 +1928,9 @@ run_test "dist user has profile, credentials, and manifest" $DIST_OK
 echo "Test 129: dist actors"
 DIST_MANIFEST=$(cat "$ROOT_DIR/data/boxes/dist/manifest.json" 2>/dev/null)
 DIST_ACT_OK=0
-echo "$DIST_MANIFEST" | grep -q "tictactoe" || DIST_ACT_OK=1
-echo "$DIST_MANIFEST" | grep -q "audio-player" || DIST_ACT_OK=1
-echo "$DIST_MANIFEST" | grep -q "compose" || DIST_ACT_OK=1
+grep -q "tictactoe" <<< "$DIST_MANIFEST" || DIST_ACT_OK=1
+grep -q "audio-player" <<< "$DIST_MANIFEST" || DIST_ACT_OK=1
+grep -q "compose" <<< "$DIST_MANIFEST" || DIST_ACT_OK=1
 run_test "dist manifest contains all 3 platform actors" $DIST_ACT_OK
 
 # --- Test 130: dist actor wasm files exist ---
@@ -1944,7 +1944,7 @@ run_test "dist has actor wasm files" $DIST_WASM_OK
 # --- Test 131: Marketplace page has seeders support ---
 echo "Test 131: Seeders in marketplace"
 MKT_SEED=$(curl -s http://localhost:$PORT/marketplace 2>/dev/null)
-echo "$MKT_SEED" | grep -q "seeder"
+grep -q "seeder" <<< "$MKT_SEED"
 run_test "Marketplace page supports seeder display" $?
 
 # --- Test 132: Publish enriches user manifest ---
@@ -1961,8 +1961,8 @@ PUB_ENR=$(curl -s -X POST \
   http://localhost:$PORT/api/marketplace/publish 2>/dev/null)
 ALICE_MANIFEST=$(cat "$ROOT_DIR/data/boxes/alice/manifest.json" 2>/dev/null)
 PUB_ENR_OK=0
-echo "$ALICE_MANIFEST" | grep -q "testpub" || PUB_ENR_OK=1
-echo "$ALICE_MANIFEST" | grep -q "TestPublish" || PUB_ENR_OK=1
+grep -q "testpub" <<< "$ALICE_MANIFEST" || PUB_ENR_OK=1
+grep -q "TestPublish" <<< "$ALICE_MANIFEST" || PUB_ENR_OK=1
 run_test "Publish enriches publisher's manifest with metadata" $PUB_ENR_OK
 
 # Cleanup test publish
@@ -1980,8 +1980,8 @@ echo "--- Phase 8: Agent Foundation ---"
 echo "Test 134: Manifest endpoint"
 MANIFEST_RESP=$(curl -s http://localhost:$PORT/@alice/manifest 2>/dev/null)
 MAN_OK=0
-echo "$MANIFEST_RESP" | grep -q '"username":"alice"' || MAN_OK=1
-echo "$MANIFEST_RESP" | grep -q '"actors"' || MAN_OK=1
+grep -q '"username":"alice"' <<< "$MANIFEST_RESP" || MAN_OK=1
+grep -q '"actors"' <<< "$MANIFEST_RESP" || MAN_OK=1
 run_test "GET /@alice/manifest returns JSON with username and actors" $MAN_OK
 
 # --- Test 135: Manifest 404 for nonexistent user ---
@@ -1994,10 +1994,10 @@ run_test "GET /@nonexistent/manifest returns 404" $?
 echo "Test 136: Capability fields"
 DIST_MAN=$(curl -s http://localhost:$PORT/@dist/manifest 2>/dev/null)
 CAP_OK=0
-echo "$DIST_MAN" | grep -q '"emits"' || CAP_OK=1
-echo "$DIST_MAN" | grep -q '"consumes"' || CAP_OK=1
-echo "$DIST_MAN" | grep -q '"class"' || CAP_OK=1
-echo "$DIST_MAN" | grep -q '"renderMode"' || CAP_OK=1
+grep -q '"emits"' <<< "$DIST_MAN" || CAP_OK=1
+grep -q '"consumes"' <<< "$DIST_MAN" || CAP_OK=1
+grep -q '"class"' <<< "$DIST_MAN" || CAP_OK=1
+grep -q '"renderMode"' <<< "$DIST_MAN" || CAP_OK=1
 run_test "Manifest includes emits, consumes, class, renderMode" $CAP_OK
 
 # --- Test 137: Agent state sync endpoint ---
@@ -2007,7 +2007,7 @@ SYNC_RESP=$(curl -s -X POST \
   -H "Content-Type: application/json" \
   -d '{"delta":{"testKey":"testValue"}}' \
   http://localhost:$PORT/api/agent/state 2>/dev/null)
-echo "$SYNC_RESP" | grep -q '"ok":true'
+grep -q '"ok":true' <<< "$SYNC_RESP"
 run_test "POST /api/agent/state syncs delta" $?
 
 # --- Test 138: Agent state sync requires auth ---
@@ -2021,7 +2021,7 @@ run_test "Agent state sync requires auth (401)" $?
 # --- Test 139: Agent state persisted in manifest ---
 echo "Test 139: State persisted"
 ALICE_MAN_AFTER=$(curl -s http://localhost:$PORT/@alice/manifest 2>/dev/null)
-echo "$ALICE_MAN_AFTER" | grep -q '"testKey"'
+grep -q '"testKey"' <<< "$ALICE_MAN_AFTER"
 run_test "Agent state delta persisted in manifest" $?
 
 # --- Test 140: Echo actor builds ---
@@ -2067,8 +2067,8 @@ echo "--- Phase 9: Agent-Native Platform ---"
 echo "Test 143: Profile API"
 PROF_API=$(curl -s http://localhost:$PORT/api/profile/alice 2>/dev/null)
 PROF_OK=0
-echo "$PROF_API" | grep -q '"username":"alice"' || PROF_OK=1
-echo "$PROF_API" | grep -q '"posts"' || PROF_OK=1
+grep -q '"username":"alice"' <<< "$PROF_API" || PROF_OK=1
+grep -q '"posts"' <<< "$PROF_API" || PROF_OK=1
 run_test "GET /api/profile/alice returns JSON with username and posts" $PROF_OK
 
 # --- Test 144: Profile API 404 ---
@@ -2080,7 +2080,7 @@ run_test "GET /api/profile/nonexistent returns 404" $?
 # --- Test 145: Feed API ---
 echo "Test 145: Feed API"
 FEED_API=$(curl -s http://localhost:$PORT/api/feed 2>/dev/null)
-echo "$FEED_API" | grep -q '"posts"'
+grep -q '"posts"' <<< "$FEED_API"
 run_test "GET /api/feed returns JSON with posts array" $?
 
 # --- Test 146: Subscriptions API ---
@@ -2094,21 +2094,21 @@ echo "Test 147: Subscribe API"
 SUB_RESP=$(curl -s -X POST -H "Cookie: session=$SESSION_COOKIE" -H "Content-Type: application/json" \
   -d '{"target":"dist"}' http://localhost:$PORT/api/subscribe 2>/dev/null)
 SUB_OK=0
-echo "$SUB_RESP" | grep -q '"ok":true' || SUB_OK=1
-echo "$SUB_RESP" | grep -q '"subscriptions"' || SUB_OK=1
+grep -q '"ok":true' <<< "$SUB_RESP" || SUB_OK=1
+grep -q '"subscriptions"' <<< "$SUB_RESP" || SUB_OK=1
 run_test "POST /api/subscribe adds subscription (JSON)" $SUB_OK
 
 # --- Test 148: Unsubscribe API ---
 echo "Test 148: Unsubscribe API"
 UNSUB_RESP=$(curl -s -X POST -H "Cookie: session=$SESSION_COOKIE" -H "Content-Type: application/json" \
   -d '{"target":"dist"}' http://localhost:$PORT/api/unsubscribe 2>/dev/null)
-echo "$UNSUB_RESP" | grep -q '"ok":true'
+grep -q '"ok":true' <<< "$UNSUB_RESP"
 run_test "POST /api/unsubscribe removes subscription (JSON)" $?
 
 # --- Test 149: Layout API read ---
 echo "Test 149: Layout API read"
 LAYOUT_RESP=$(curl -s -H "Cookie: session=$SESSION_COOKIE" http://localhost:$PORT/api/layout/alice 2>/dev/null)
-echo "$LAYOUT_RESP" | grep -q '"boxType"'
+grep -q '"boxType"' <<< "$LAYOUT_RESP"
 run_test "GET /api/layout/alice returns layout spec" $?
 
 # --- Test 150: Auth login API ---
@@ -2116,7 +2116,7 @@ echo "Test 150: Auth login API"
 LOGIN_API=$(curl -s -X POST -H "Content-Type: application/json" \
   -d '{"username":"alice","password":"password"}' \
   http://localhost:$PORT/api/auth/login 2>/dev/null)
-echo "$LOGIN_API" | grep -q '"ok":true'
+grep -q '"ok":true' <<< "$LOGIN_API"
 run_test "POST /api/auth/login returns JSON with ok" $?
 
 # --- Test 151: Auth register API ---
@@ -2124,7 +2124,7 @@ echo "Test 151: Auth register API"
 REG_API=$(curl -s -X POST -H "Content-Type: application/json" \
   -d '{"username":"testapi","password":"test"}' \
   http://localhost:$PORT/api/auth/register 2>/dev/null)
-echo "$REG_API" | grep -q '"ok":true'
+grep -q '"ok":true' <<< "$REG_API"
 run_test "POST /api/auth/register returns JSON with ok" $?
 # Cleanup test user
 rm -f "$ROOT_DIR/data/profiles/testapi.json" "$ROOT_DIR/data/users/testapi.json" "$ROOT_DIR/data/subscriptions/testapi.json"
@@ -2133,16 +2133,16 @@ rm -f "$ROOT_DIR/data/profiles/testapi.json" "$ROOT_DIR/data/users/testapi.json"
 echo "Test 152: Manifest capabilities"
 MAN_CAP=$(curl -s http://localhost:$PORT/@dist/manifest 2>/dev/null)
 MAN_CAP_OK=0
-echo "$MAN_CAP" | grep -q '"capabilities"' || MAN_CAP_OK=1
-echo "$MAN_CAP" | grep -q '"matterTypes"' || MAN_CAP_OK=1
-echo "$MAN_CAP" | grep -q '"apiVersion"' || MAN_CAP_OK=1
+grep -q '"capabilities"' <<< "$MAN_CAP" || MAN_CAP_OK=1
+grep -q '"matterTypes"' <<< "$MAN_CAP" || MAN_CAP_OK=1
+grep -q '"apiVersion"' <<< "$MAN_CAP" || MAN_CAP_OK=1
 run_test "Manifest includes capabilities block" $MAN_CAP_OK
 
 # --- Test 153: API error consistency ---
 echo "Test 153: Error format"
 ERR_RESP=$(curl -s -X POST -H "Content-Type: application/json" \
   -d '{}' http://localhost:$PORT/api/auth/login 2>/dev/null)
-echo "$ERR_RESP" | grep -q '"ok":false'
+grep -q '"ok":false' <<< "$ERR_RESP"
 run_test "API errors return ok:false format" $?
 
 # --- Test 154: docs/api.md exists ---
@@ -3286,7 +3286,7 @@ INVOKE_NO_ACTOR=$(curl -s -X POST \
   -H "Content-Type: application/json" -H "Cookie: session=$SESSION_COOKIE" \
   -d '{"actorId":"nonexistent","skill":"foo"}' \
   http://localhost:$PORT/@dist/agent/invoke 2>/dev/null)
-echo "$INVOKE_NO_ACTOR" | grep -q '"ok":false'
+grep -q '"ok":false' <<< "$INVOKE_NO_ACTOR"
 run_test "Agent invoke returns error for unknown actor" $?
 
 # --- Test 219: Agent invoke returns 404 for unknown skill ---
@@ -3295,7 +3295,7 @@ INVOKE_NO_SKILL=$(curl -s -X POST \
   -H "Content-Type: application/json" -H "Cookie: session=$SESSION_COOKIE" \
   -d '{"actorId":"tictactoe","skill":"nonexistent"}' \
   http://localhost:$PORT/@dist/agent/invoke 2>/dev/null)
-echo "$INVOKE_NO_SKILL" | grep -q '"ok":false'
+grep -q '"ok":false' <<< "$INVOKE_NO_SKILL"
 run_test "Agent invoke returns error for unknown skill" $?
 
 # --- Test 220: Agent invoke executes skill successfully ---
@@ -3304,7 +3304,7 @@ INVOKE_OK=$(curl -s -X POST \
   -H "Content-Type: application/json" -H "Cookie: session=$SESSION_COOKIE" \
   -d '{"actorId":"tictactoe","skill":"start_bot_game"}' \
   http://localhost:$PORT/@dist/agent/invoke 2>/dev/null)
-echo "$INVOKE_OK" | grep -q '"ok":true'
+grep -q '"ok":true' <<< "$INVOKE_OK"
 run_test "Agent invoke executes tictactoe.start_bot_game successfully" $?
 
 # --- Test 221: Agent invoke with params ---
@@ -3313,7 +3313,7 @@ INVOKE_PARAMS=$(curl -s -X POST \
   -H "Content-Type: application/json" -H "Cookie: session=$SESSION_COOKIE" \
   -d '{"actorId":"tictactoe","skill":"make_move","params":{"cell":"4"}}' \
   http://localhost:$PORT/@dist/agent/invoke 2>/dev/null)
-echo "$INVOKE_PARAMS" | grep -q '"ok":true'
+grep -q '"ok":true' <<< "$INVOKE_PARAMS"
 run_test "Agent invoke with params resolves template correctly" $?
 
 # --- Test 222: Agent invoke requires actorId and skill ---
@@ -3322,7 +3322,7 @@ INVOKE_BAD=$(curl -s -X POST \
   -H "Content-Type: application/json" -H "Cookie: session=$SESSION_COOKIE" \
   -d '{"actorId":"tictactoe"}' \
   http://localhost:$PORT/@dist/agent/invoke 2>/dev/null)
-echo "$INVOKE_BAD" | grep -q '"ok":false'
+grep -q '"ok":false' <<< "$INVOKE_BAD"
 run_test "Agent invoke validates required fields" $?
 
 # =============================================================================
