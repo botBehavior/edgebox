@@ -3,7 +3,7 @@ import { readFile, writeFile, mkdir, stat } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
-import { getProfile, getBox, getLayout, saveProfile, listProfiles, addPost, getSubscriptions, subscribe, unsubscribe, getAggregatedFeed, saveSubscriptions, getAssetPath, getCatalog, saveCatalog, addCatalogItem, removeCatalogItem, getMarketplaceWasm, saveMarketplaceWasm, getUserActorIds, getCatalogItem, getUserManifest } from "./store.js";
+import { getProfile, getBox, getPageBox, getLayout, saveProfile, listProfiles, addPost, getSubscriptions, subscribe, unsubscribe, getAggregatedFeed, saveSubscriptions, getAssetPath, getCatalog, saveCatalog, addCatalogItem, removeCatalogItem, getMarketplaceWasm, saveMarketplaceWasm, getUserActorIds, getCatalogItem, getUserManifest } from "./store.js";
 import { compileBox, compileForDid, createCompileTarget } from "./compiler.js";
 import { putRecordForSession, deleteRecordForSession } from "./atproto/writes.js";
 import { putRecord as cachePutRecord, listRecordsForDid, getDidForHandle } from "./appview/cache.js";
@@ -700,12 +700,13 @@ async function handleProfile(req, res, username, session) {
     return;
   }
 
-  const boxWasm = await getBox(username);
-  if (!boxWasm) {
+  const pageBox = await getPageBox(username);
+  if (!pageBox) {
     setHeaders(res, 500, "text/plain; charset=utf-8");
     res.end("Box not available");
     return;
   }
+  const boxWasm = pageBox.wasm;
 
   // Pull the page owner's authored agent.context (public, capped at 5 KB
   // by POST /api/agent/context). Visiting viewers' agents consume this as
@@ -740,6 +741,8 @@ async function handleProfile(req, res, username, session) {
     links: profile.links,
     viewer: { isOwner: session?.handle === username },
     agentContext: ownerAgentContext,
+    // Custom layouts are drawn by the layout interpreter Box from this spec.
+    ...(pageBox.layout ? { layout: pageBox.layout } : {}),
   });
 
   let outputStr;

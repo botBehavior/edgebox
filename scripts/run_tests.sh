@@ -408,26 +408,38 @@ fi
 echo ""
 echo "--- Phase 3: DSL Builder ---"
 
-# --- Test 21: Code generator produces valid Rust ---
-echo "Test 21: Code generator"
-node "$ROOT_DIR/scripts/generate_box.js" alice > /dev/null 2>&1
-GEN_OK=$?
-if [ "$GEN_OK" -eq 0 ]; then
-  # Compile the generated source
-  bash "$ROOT_DIR/scripts/build_box.sh" "$ROOT_DIR/boxes/generated/_staging" "$ROOT_DIR/outputs/_test_gen.wasm" > /dev/null 2>&1
-  run_test "Code generator produces compilable Rust" $?
-else
-  run_test "Code generator produces compilable Rust" 1
-fi
+# --- Test 21: Layout interpreter Box ships and has no imports ---
+echo "Test 21: Layout interpreter"
+cd "$ROOT_DIR"
+node -e "
+  import fs from 'node:fs';
+  const b = fs.readFileSync('data/boxes/layout.wasm');
+  if (b.length > 1048576) process.exit(1);
+  const m = await WebAssembly.compile(b);
+  if (WebAssembly.Module.imports(m).length !== 0) process.exit(1);
+" > /dev/null 2>&1
+run_test "Layout interpreter Box exists, under 1MB, no imports" $?
 
-# --- Test 22: Generated Box produces valid HTML ---
-echo "Test 22: Generated Box output"
-GEN_HTML=$(node "$ROOT_DIR/runner/run_box.js" "$ROOT_DIR/outputs/_test_gen.wasm" "$ROOT_DIR/inputs/sample_input.json" 2>/dev/null)
+# --- Test 22: Layout interpreter draws a layout from data ---
+echo "Test 22: Layout interpreter output"
+node -e "
+  import { writeFileSync } from 'node:fs';
+  writeFileSync('outputs/_test_default_layout.json', JSON.stringify({
+    boxType: 'personal',
+    grid: { columns: 12 },
+    layout: [
+      { type: 'identity', class: 'view', col: 1, colSpan: 12, row: 1, rowSpan: 2 },
+      { type: 'posts', class: 'view', col: 1, colSpan: 12, row: 3, rowSpan: 2 },
+      { type: 'link', class: 'view', col: 1, colSpan: 12, row: 5, rowSpan: 1, url: 'https://alicejohnson.dev', label: 'My Portfolio' }
+    ]
+  }));
+" > /dev/null 2>&1
+GEN_HTML=$(node "$ROOT_DIR/scripts/render_layout.js" "$ROOT_DIR/outputs/_test_default_layout.json" "$ROOT_DIR/inputs/sample_input.json" 2>/dev/null)
 GEN22_OK=0
 grep -q "Alice Johnson" <<< "$GEN_HTML" || GEN22_OK=1
 grep -q "Hello World" <<< "$GEN_HTML" || GEN22_OK=1
 grep -q "My Portfolio" <<< "$GEN_HTML" || GEN22_OK=1
-run_test "Generated Box renders display name, posts, links" $GEN22_OK
+run_test "Layout interpreter renders display name, posts, links" $GEN22_OK
 
 # --- Tests 23-26 use the compiler module (avoids MSYS path issues with node -e imports) ---
 
@@ -447,7 +459,7 @@ node -e "
   });
   if (!r.ok) { console.error(r.error); process.exit(1); }
 " > /dev/null 2>&1
-REORDER_HTML=$(node "$ROOT_DIR/runner/run_box.js" "$ROOT_DIR/data/boxes/_test_reorder/box.wasm" "$ROOT_DIR/inputs/sample_input.json" 2>/dev/null)
+REORDER_HTML=$(node "$ROOT_DIR/runner/run_box.js" "$ROOT_DIR/data/boxes/_test_reorder/box.wasm" "$ROOT_DIR/inputs/sample_input.json" "$ROOT_DIR/data/boxes/_test_reorder/layout.json" 2>/dev/null)
 REORDER_OK=0
 FIRST_POS=$(echo "$REORDER_HTML" | grep -bo "FIRST_BLOCK" | head -1 | cut -d: -f1)
 POST_POS=$(echo "$REORDER_HTML" | grep -bo "<section>" | head -1 | cut -d: -f1)
@@ -470,7 +482,7 @@ node -e "
   });
   if (!r.ok) { console.error(r.error); process.exit(1); }
 " > /dev/null 2>&1
-LIMIT_HTML=$(node "$ROOT_DIR/runner/run_box.js" "$ROOT_DIR/data/boxes/_test_limit/box.wasm" "$ROOT_DIR/inputs/sample_input.json" 2>/dev/null)
+LIMIT_HTML=$(node "$ROOT_DIR/runner/run_box.js" "$ROOT_DIR/data/boxes/_test_limit/box.wasm" "$ROOT_DIR/inputs/sample_input.json" "$ROOT_DIR/data/boxes/_test_limit/layout.json" 2>/dev/null)
 LIMIT_OK=0
 grep -q "Hello World" <<< "$LIMIT_HTML" || LIMIT_OK=1
 if grep -q "On WebAssembly" <<< "$LIMIT_HTML"; then
@@ -494,7 +506,7 @@ node -e "
   });
   if (!r.ok) { console.error(r.error); process.exit(1); }
 " > /dev/null 2>&1
-HIDDEN_HTML=$(node "$ROOT_DIR/runner/run_box.js" "$ROOT_DIR/data/boxes/_test_hidden/box.wasm" "$ROOT_DIR/inputs/sample_input.json" 2>/dev/null)
+HIDDEN_HTML=$(node "$ROOT_DIR/runner/run_box.js" "$ROOT_DIR/data/boxes/_test_hidden/box.wasm" "$ROOT_DIR/inputs/sample_input.json" "$ROOT_DIR/data/boxes/_test_hidden/layout.json" 2>/dev/null)
 HIDDEN_OK=0
 grep -q "Visible Title" <<< "$HIDDEN_HTML" || HIDDEN_OK=1
 if grep -q "Hidden Content" <<< "$HIDDEN_HTML"; then
@@ -507,12 +519,12 @@ echo "Test 26: Invalid layouts"
 cd "$ROOT_DIR"
 INVALID_OK=0
 node -e "
-  import { validateLayout } from './scripts/generate_box.js';
+  import { validateLayout } from './server/layout_spec.js';
   const r = validateLayout({ boxType: 'personal', layout: [{ type: 'text', class: 'actor', content: 'test' }] });
   process.exit(r.valid ? 1 : 0);
 " 2>/dev/null || INVALID_OK=1
 node -e "
-  import { validateLayout } from './scripts/generate_box.js';
+  import { validateLayout } from './server/layout_spec.js';
   const r = validateLayout({ boxType: 'personal', layout: [{ type: 'widget' }] });
   process.exit(r.valid ? 1 : 0);
 " 2>/dev/null || INVALID_OK=1
@@ -594,7 +606,7 @@ node -e "
   });
   if (!r.ok) { console.error(r.error); process.exit(1); }
 " > /dev/null 2>&1
-GRID_HTML=$(node "$ROOT_DIR/runner/run_box.js" "$ROOT_DIR/data/boxes/_test_gridbox/box.wasm" "$ROOT_DIR/inputs/sample_input.json" 2>/dev/null)
+GRID_HTML=$(node "$ROOT_DIR/runner/run_box.js" "$ROOT_DIR/data/boxes/_test_gridbox/box.wasm" "$ROOT_DIR/inputs/sample_input.json" "$ROOT_DIR/data/boxes/_test_gridbox/layout.json" 2>/dev/null)
 GRID_OK=0
 grep -q "display:grid" <<< "$GRID_HTML" || GRID_OK=1
 grep -q "grid-column:1/span 12" <<< "$GRID_HTML" || GRID_OK=1
@@ -612,7 +624,7 @@ node -e "
   });
   if (!r.ok) { console.error(r.error); process.exit(1); }
 " > /dev/null 2>&1
-OLD_HTML=$(node "$ROOT_DIR/runner/run_box.js" "$ROOT_DIR/data/boxes/_test_oldformat/box.wasm" "$ROOT_DIR/inputs/sample_input.json" 2>/dev/null)
+OLD_HTML=$(node "$ROOT_DIR/runner/run_box.js" "$ROOT_DIR/data/boxes/_test_oldformat/box.wasm" "$ROOT_DIR/inputs/sample_input.json" "$ROOT_DIR/data/boxes/_test_oldformat/layout.json" 2>/dev/null)
 OLD_OK=0
 # Should NOT have grid (no grid field in spec)
 if grep -q "display:grid" <<< "$OLD_HTML"; then
@@ -633,7 +645,7 @@ node -e "
   });
   if (!r.ok) { console.error(r.error); process.exit(1); }
 " > /dev/null 2>&1
-IMG_HTML=$(node "$ROOT_DIR/runner/run_box.js" "$ROOT_DIR/data/boxes/_test_imgview/box.wasm" "$ROOT_DIR/inputs/sample_input.json" 2>/dev/null)
+IMG_HTML=$(node "$ROOT_DIR/runner/run_box.js" "$ROOT_DIR/data/boxes/_test_imgview/box.wasm" "$ROOT_DIR/inputs/sample_input.json" "$ROOT_DIR/data/boxes/_test_imgview/layout.json" 2>/dev/null)
 IMG_OK=0
 grep -q 'src="https://example.com/photo.jpg"' <<< "$IMG_HTML" || IMG_OK=1
 run_test "Image View renders with URL" $IMG_OK
@@ -650,7 +662,7 @@ node -e "
   });
   if (!r.ok) { console.error(r.error); process.exit(1); }
 " > /dev/null 2>&1
-IMGXSS_HTML=$(node "$ROOT_DIR/runner/run_box.js" "$ROOT_DIR/data/boxes/_test_imgxss/box.wasm" "$ROOT_DIR/inputs/sample_input.json" 2>/dev/null)
+IMGXSS_HTML=$(node "$ROOT_DIR/runner/run_box.js" "$ROOT_DIR/data/boxes/_test_imgxss/box.wasm" "$ROOT_DIR/inputs/sample_input.json" "$ROOT_DIR/data/boxes/_test_imgxss/layout.json" 2>/dev/null)
 IMGXSS_OK=0
 # Dangerous URL should either be sanitized to src="#" or img omitted entirely
 if grep -q 'javascript:' <<< "$IMGXSS_HTML"; then
@@ -670,7 +682,7 @@ node -e "
   });
   if (!r.ok) { console.error(r.error); process.exit(1); }
 " > /dev/null 2>&1
-TXT_HTML=$(node "$ROOT_DIR/runner/run_box.js" "$ROOT_DIR/data/boxes/_test_txtview/box.wasm" "$ROOT_DIR/inputs/sample_input.json" 2>/dev/null)
+TXT_HTML=$(node "$ROOT_DIR/runner/run_box.js" "$ROOT_DIR/data/boxes/_test_txtview/box.wasm" "$ROOT_DIR/inputs/sample_input.json" "$ROOT_DIR/data/boxes/_test_txtview/layout.json" 2>/dev/null)
 TXT_OK=0
 grep -q "Hello from grid" <<< "$TXT_HTML" || TXT_OK=1
 run_test "Text View renders content" $TXT_OK
@@ -687,7 +699,7 @@ node -e "
   });
   if (!r.ok) { console.error(r.error); process.exit(1); }
 " > /dev/null 2>&1
-TXTXSS_HTML=$(node "$ROOT_DIR/runner/run_box.js" "$ROOT_DIR/data/boxes/_test_txtxss/box.wasm" "$ROOT_DIR/inputs/sample_input.json" 2>/dev/null)
+TXTXSS_HTML=$(node "$ROOT_DIR/runner/run_box.js" "$ROOT_DIR/data/boxes/_test_txtxss/box.wasm" "$ROOT_DIR/inputs/sample_input.json" "$ROOT_DIR/data/boxes/_test_txtxss/layout.json" 2>/dev/null)
 TXTXSS_OK=0
 grep -q "&lt;script&gt;" <<< "$TXTXSS_HTML" || TXTXSS_OK=1
 if grep -q "<script>alert" <<< "$TXTXSS_HTML"; then
@@ -699,7 +711,7 @@ run_test "Text XSS: script tag escaped" $TXTXSS_OK
 echo "Test 37: Overlap validation"
 cd "$ROOT_DIR"
 node -e "
-  import { validateLayout } from './scripts/generate_box.js';
+  import { validateLayout } from './server/layout_spec.js';
   const r = validateLayout({
     boxType: 'personal',
     grid: { columns: 12 },
@@ -716,7 +728,7 @@ run_test "Overlapping cells rejected by validation" $?
 echo "Test 38: Bounds validation"
 cd "$ROOT_DIR"
 node -e "
-  import { validateLayout } from './scripts/generate_box.js';
+  import { validateLayout } from './server/layout_spec.js';
   const r = validateLayout({
     boxType: 'personal',
     grid: { columns: 12 },
@@ -862,7 +874,7 @@ run_test "Post creation appears in feed" $CREATE_OK
 rm -f "$ROOT_DIR/data/users/testuser42.json" "$ROOT_DIR/data/profiles/testuser42.json"
 
 # Cleanup test artifacts
-rm -f "$ROOT_DIR/outputs/_test_gen.wasm"
+rm -f "$ROOT_DIR/outputs/_test_default_layout.json"
 rm -rf "$ROOT_DIR/data/boxes/_test_reorder" "$ROOT_DIR/data/boxes/_test_limit" \
        "$ROOT_DIR/data/boxes/_test_hidden" "$ROOT_DIR/data/boxes/_test_gridbox" \
        "$ROOT_DIR/data/boxes/_test_oldformat" "$ROOT_DIR/data/boxes/_test_imgview" \
@@ -1111,7 +1123,7 @@ run_test "Music View compiles successfully" $?
 
 # --- Test 66: Music renders data attributes ---
 echo "Test 66: Music rendering"
-MUSIC_HTML=$(node "$ROOT_DIR/runner/run_box.js" "$ROOT_DIR/data/boxes/_test_music65/box.wasm" "$ROOT_DIR/inputs/sample_input.json" 2>/dev/null)
+MUSIC_HTML=$(node "$ROOT_DIR/runner/run_box.js" "$ROOT_DIR/data/boxes/_test_music65/box.wasm" "$ROOT_DIR/inputs/sample_input.json" "$ROOT_DIR/data/boxes/_test_music65/layout.json" 2>/dev/null)
 M66_OK=0
 grep -q "data-audio-src" <<< "$MUSIC_HTML" || M66_OK=1
 grep -q 'data-audio-state="paused"' <<< "$MUSIC_HTML" || M66_OK=1
@@ -1146,7 +1158,7 @@ run_test "Editor dropdown includes music type" $M69_OK
 echo "Test 70: Music validation"
 cd "$ROOT_DIR"
 node -e "
-  import { validateLayout } from './scripts/generate_box.js';
+  import { validateLayout } from './server/layout_spec.js';
   // micro-actor on music: should pass
   const r1 = validateLayout({ boxType: 'personal', layout: [{ type: 'music', class: 'micro-actor', src: 'x.mp3' }] });
   if (!r1.valid) process.exit(1);
@@ -1278,7 +1290,7 @@ node -e "
   });
   if (!r.ok) { console.error(r.error); process.exit(1); }
 " > /dev/null 2>&1
-A79_HTML=$(node "$ROOT_DIR/runner/run_box.js" "$ROOT_DIR/data/boxes/_test_actor79/box.wasm" "$ROOT_DIR/inputs/sample_input.json" 2>/dev/null)
+A79_HTML=$(node "$ROOT_DIR/runner/run_box.js" "$ROOT_DIR/data/boxes/_test_actor79/box.wasm" "$ROOT_DIR/inputs/sample_input.json" "$ROOT_DIR/data/boxes/_test_actor79/layout.json" 2>/dev/null)
 A79_OK=0
 grep -q 'data-actor="tictactoe"' <<< "$A79_HTML" || A79_OK=1
 grep -q 'data-actor-user' <<< "$A79_HTML" || A79_OK=1
@@ -1445,7 +1457,7 @@ node -e "
   });
   if (!r.ok) { console.error(r.error); process.exit(1); }
 " > /dev/null 2>&1
-T89_HTML=$(node "$ROOT_DIR/runner/run_box.js" "$ROOT_DIR/data/boxes/_test_theme89/box.wasm" "$ROOT_DIR/inputs/sample_input.json" 2>/dev/null)
+T89_HTML=$(node "$ROOT_DIR/runner/run_box.js" "$ROOT_DIR/data/boxes/_test_theme89/box.wasm" "$ROOT_DIR/inputs/sample_input.json" "$ROOT_DIR/data/boxes/_test_theme89/layout.json" 2>/dev/null)
 T89_OK=0
 grep -q "\-\-box-bg" <<< "$T89_HTML" || T89_OK=1
 grep -q "#ff6600" <<< "$T89_HTML" || T89_OK=1
@@ -1456,8 +1468,12 @@ run_test "Theme generates CSS custom properties" $T89_OK
 echo "Test 90: Background image"
 cd "$ROOT_DIR"
 node -e "
-  import { generateBoxSource } from './scripts/generate_box.js';
-  const src = generateBoxSource({
+  import { sanitizeSpec } from './server/layout_spec.js';
+  import { runBox } from './runner/box_runtime.js';
+  import { readFileSync } from 'node:fs';
+  const render = async (spec) => JSON.parse(await runBox(readFileSync('data/boxes/layout.wasm'),
+    JSON.stringify({ ...JSON.parse(readFileSync('inputs/sample_input.json', 'utf-8')), layout: sanitizeSpec(spec) }))).html;
+  const src = await render({
     boxType: 'personal',
     theme: { background: '#000', backgroundImage: 'assets/bg.jpg' },
     grid: { columns: 12 },
@@ -1470,7 +1486,7 @@ run_test "Background image in theme generates CSS" $?
 
 # --- Test 91: Per-View style ---
 echo "Test 91: View style"
-T91_HTML=$(node "$ROOT_DIR/runner/run_box.js" "$ROOT_DIR/data/boxes/_test_theme89/box.wasm" "$ROOT_DIR/inputs/sample_input.json" 2>/dev/null)
+T91_HTML=$(node "$ROOT_DIR/runner/run_box.js" "$ROOT_DIR/data/boxes/_test_theme89/box.wasm" "$ROOT_DIR/inputs/sample_input.json" "$ROOT_DIR/data/boxes/_test_theme89/layout.json" 2>/dev/null)
 # Recompile with per-view style
 cd "$ROOT_DIR"
 node -e "
@@ -1483,7 +1499,7 @@ node -e "
   });
   if (!r.ok) { console.error(r.error); process.exit(1); }
 " > /dev/null 2>&1
-S91_HTML=$(node "$ROOT_DIR/runner/run_box.js" "$ROOT_DIR/data/boxes/_test_style91/box.wasm" "$ROOT_DIR/inputs/sample_input.json" 2>/dev/null)
+S91_HTML=$(node "$ROOT_DIR/runner/run_box.js" "$ROOT_DIR/data/boxes/_test_style91/box.wasm" "$ROOT_DIR/inputs/sample_input.json" "$ROOT_DIR/data/boxes/_test_style91/layout.json" 2>/dev/null)
 S91_OK=0
 grep -q "background:#ff0000" <<< "$S91_HTML" || S91_OK=1
 grep -q "padding:2rem" <<< "$S91_HTML" || S91_OK=1
@@ -1494,8 +1510,12 @@ run_test "Per-View style generates inline CSS" $S91_OK
 echo "Test 92: Preset defaults"
 cd "$ROOT_DIR"
 node -e "
-  import { generateBoxSource } from './scripts/generate_box.js';
-  const src = generateBoxSource({
+  import { sanitizeSpec } from './server/layout_spec.js';
+  import { runBox } from './runner/box_runtime.js';
+  import { readFileSync } from 'node:fs';
+  const render = async (spec) => JSON.parse(await runBox(readFileSync('data/boxes/layout.wasm'),
+    JSON.stringify({ ...JSON.parse(readFileSync('inputs/sample_input.json', 'utf-8')), layout: sanitizeSpec(spec) }))).html;
+  const src = await render({
     boxType: 'personal',
     theme: { preset: 'neon' },
     grid: { columns: 12 },
@@ -1511,8 +1531,12 @@ run_test "Preset applies default theme values" $?
 echo "Test 93: No theme compat"
 cd "$ROOT_DIR"
 node -e "
-  import { generateBoxSource } from './scripts/generate_box.js';
-  const src = generateBoxSource({
+  import { sanitizeSpec } from './server/layout_spec.js';
+  import { runBox } from './runner/box_runtime.js';
+  import { readFileSync } from 'node:fs';
+  const render = async (spec) => JSON.parse(await runBox(readFileSync('data/boxes/layout.wasm'),
+    JSON.stringify({ ...JSON.parse(readFileSync('inputs/sample_input.json', 'utf-8')), layout: sanitizeSpec(spec) }))).html;
+  const src = await render({
     boxType: 'personal',
     layout: [{ type: 'text', class: 'view', content: 'No theme' }]
   });
@@ -1543,7 +1567,6 @@ run_test "Editor has per-View style controls" $T95_OK
 echo "Test 96: Theme XSS"
 cd "$ROOT_DIR"
 node -e "
-  import { generateBoxSource } from './scripts/generate_box.js';
   import { compileBox } from './server/compiler.js';
   const r = await compileBox('_test_xss96', {
     boxType: 'personal',
@@ -1556,8 +1579,10 @@ node -e "
   const fs = await import('node:fs');
   const { runBox } = await import('./runner/box_runtime.js');
   const wasm = fs.readFileSync('data/boxes/_test_xss96/box.wasm');
-  const input = fs.readFileSync('inputs/sample_input.json', 'utf-8');
-  const output = JSON.parse(await runBox(wasm, input));
+  const input = JSON.parse(fs.readFileSync('inputs/sample_input.json', 'utf-8'));
+  input.layout = JSON.parse(fs.readFileSync('data/boxes/_test_xss96/layout.json', 'utf-8'));
+  const output = JSON.parse(await runBox(wasm, JSON.stringify(input)));
+  if (output.html.includes('javascript:')) process.exit(1);
   // The theme value 'javascript:alert(1)' should appear as a CSS value, not as executable
   // It must NOT appear outside of a style attribute/block as executable HTML
   if (output.html.includes('<script>')) process.exit(1);

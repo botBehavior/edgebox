@@ -10,7 +10,7 @@ import {
   putRecord as cachePut,
   rebuildProfileView,
 } from "./appview/cache.js";
-import { getBoxForIdentifier } from "./appview/boxes.js";
+import { getBoxForIdentifier, getBoxAndLayout } from "./appview/boxes.js";
 import { getLayoutForIdentifier } from "./appview/layout.js";
 import { liveProfilePostsForDid, liveAuthorRepliesForDid, liveAuthorLikesForDid } from "./appview/live.js";
 import { getProfileDetails, hydratePostViews } from "./atproto/bsky.js";
@@ -302,6 +302,12 @@ export async function getAggregatedFeed(username) {
 // cache (keyed by DID) and falling back through legacy paths and the default.
 export async function getBox(identifier) {
   return getBoxForIdentifier(identifier);
+}
+
+// The Box for a page plus the sanitized layout spec to pass as input.layout
+// (null when the Box draws a fixed page). See appview/boxes.js.
+export async function getPageBox(identifier) {
+  return getBoxAndLayout(identifier);
 }
 
 // --- Marketplace ---

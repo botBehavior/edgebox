@@ -89,3 +89,38 @@ test("getBoxByDid accepts did with colons and slashes safely", async () => {
     assert.ok(await getBoxByDid(exotic));
   });
 });
+
+test("getBoxAndLayout serves the layout interpreter for a stored DID layout", async () => {
+  const { getBoxAndLayout, layoutPath, LAYOUT_WASM_PATH } = await import("../../server/appview/boxes.js");
+  await withTempDataDir(async () => {
+    const spec = { boxType: "personal", layout: [{ type: "text", content: "hi" }] };
+    await mkdir(join(layoutPath(DID), ".."), { recursive: true });
+    await writeFile(layoutPath(DID), JSON.stringify(spec));
+    await putBoxByDid(DID, WASM_BYTES); // older per-DID Box loses to the stored layout
+    const hit = await getBoxAndLayout(DID);
+    assert.deepEqual(hit.layout, spec);
+    assert.deepEqual(hit.wasm, await readFile(LAYOUT_WASM_PATH));
+    assert.deepEqual(await getBoxForIdentifier(DID), hit.wasm);
+  });
+});
+
+test("getBoxAndLayout returns no layout for fixed Boxes", async () => {
+  const { getBoxAndLayout } = await import("../../server/appview/boxes.js");
+  await withTempDataDir(async () => {
+    await putBoxByDid(DID, WASM_BYTES);
+    const hit = await getBoxAndLayout(DID);
+    assert.equal(hit.layout, null);
+    assert.deepEqual([...hit.wasm], [...WASM_BYTES]);
+  });
+});
+
+test("getBoxAndLayout ignores a corrupt layout file", async () => {
+  const { getBoxAndLayout, layoutPath } = await import("../../server/appview/boxes.js");
+  await withTempDataDir(async () => {
+    await mkdir(join(layoutPath(DID), ".."), { recursive: true });
+    await writeFile(layoutPath(DID), "{not json");
+    await putBoxByDid(DID, WASM_BYTES);
+    const hit = await getBoxAndLayout(DID);
+    assert.equal(hit.layout, null);
+  });
+});

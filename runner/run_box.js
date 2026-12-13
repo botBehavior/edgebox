@@ -5,11 +5,13 @@ import { runBox } from "./box_runtime.js";
 
 const args = process.argv.slice(2);
 if (args.length < 2) {
-  console.error("Usage: node runner/run_box.js <wasm_path> <input_json_path>");
+  console.error("Usage: node runner/run_box.js <wasm_path> <input_json_path> [layout_json_path]");
+  console.error("  layout_json_path: a stored layout (layout.json) to pass as input.layout,");
+  console.error("  as the server does for the layout interpreter Box (data/boxes/layout.wasm).");
   process.exit(1);
 }
 
-const [wasmPath, inputPath] = args;
+const [wasmPath, inputPath, layoutPath] = args;
 
 // Resolve output dir relative to project root
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -19,14 +21,25 @@ const outputPath = `${outputDir}/result.json`;
 try {
   // Read files
   const wasmBytes = await readFile(wasmPath);
-  const inputJson = await readFile(inputPath, "utf-8");
+  let inputJson = await readFile(inputPath, "utf-8");
 
   // Validate input is parseable JSON
+  let input;
   try {
-    JSON.parse(inputJson);
+    input = JSON.parse(inputJson);
   } catch {
     console.error("Invalid JSON input");
     process.exit(1);
+  }
+
+  if (layoutPath) {
+    try {
+      input.layout = JSON.parse(await readFile(layoutPath, "utf-8"));
+    } catch {
+      console.error("Invalid layout JSON");
+      process.exit(1);
+    }
+    inputJson = JSON.stringify(input);
   }
 
   // Execute the Box
