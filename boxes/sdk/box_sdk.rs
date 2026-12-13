@@ -173,19 +173,19 @@ pub struct OutputError {
 
 // --- ABI exports: alloc / render / dealloc ---
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn alloc(len: u32) -> *mut u8 {
     let layout = Layout::from_size_align(len as usize, 1).unwrap();
     unsafe { std_alloc(layout) }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn dealloc(ptr: *mut u8, len: u32) {
     let layout = Layout::from_size_align(len as usize, 1).unwrap();
     unsafe { std_dealloc(ptr, layout) }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn render(ptr: *mut u8, len: u32) -> u64 {
     // Guard against oversized input (2MB limit)
     if len > 2_097_152 {

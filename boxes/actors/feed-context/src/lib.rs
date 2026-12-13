@@ -1,3 +1,4 @@
+#[allow(dead_code)] // shared SDK file: each crate uses only part of it
 #[path = "../../../../boxes/actor-sdk/actor_sdk.rs"]
 mod sdk;
 

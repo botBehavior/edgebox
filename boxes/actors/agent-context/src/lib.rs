@@ -8,6 +8,7 @@
 // Emits agent.context.update whenever context changes, which ai-chat
 // picks up and prepends to its inference prompts.
 
+#[allow(dead_code)] // shared SDK file: each crate uses only part of it
 #[path = "../../../../boxes/actor-sdk/actor_sdk.rs"]
 mod sdk;
 

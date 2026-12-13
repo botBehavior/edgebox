@@ -1,7 +1,10 @@
+#[allow(dead_code)] // shared SDK file: each crate uses only part of it
 #[path = "../../../sdk/box_sdk.rs"]
 mod sdk;
+#[allow(dead_code)] // shared SDK file: each crate uses only part of it
 #[path = "../../../sdk/escape.rs"]
 mod escape;
+#[allow(dead_code)] // shared SDK file: each crate uses only part of it
 #[path = "../../../sdk/rich.rs"]
 mod rich;
 
@@ -39,14 +42,13 @@ fn render_page(input: Input) -> String {
             html.push_str(&render_repost_banner(post));
             if let Some(author) = &post.author {
                 html.push_str("<header class=\"lb-post-author\">");
-                if let Some(avatar) = author.avatar_url.as_deref() {
-                    if !avatar.is_empty() {
+                if let Some(avatar) = author.avatar_url.as_deref()
+                    && !avatar.is_empty() {
                         html.push_str(&format!(
                             "<img class=\"lb-avatar\" src=\"{}\" alt=\"\">",
                             sanitize_url(avatar),
                         ));
                     }
-                }
                 let display = author
                     .display_name
                     .as_deref()
@@ -57,14 +59,13 @@ fn render_page(input: Input) -> String {
                         escape_html(display),
                     ));
                 }
-                if let Some(handle) = author.handle.as_deref() {
-                    if !handle.is_empty() {
+                if let Some(handle) = author.handle.as_deref()
+                    && !handle.is_empty() {
                         html.push_str(&format!(
                             " <span class=\"lb-handle\">@{}</span>",
                             escape_html(handle),
                         ));
                     }
-                }
                 html.push_str("</header>");
             }
             if !post.title.is_empty() {

@@ -2,6 +2,7 @@
 // Used in FeedBox (top of feed) and UserBox (post from your page).
 // Emits matter.publish commands to create content.
 
+#[allow(dead_code)] // shared SDK file: each crate uses only part of it
 #[path = "../../../../boxes/actor-sdk/actor_sdk.rs"]
 mod sdk;
 

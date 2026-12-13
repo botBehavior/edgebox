@@ -7,6 +7,7 @@
 // model lifecycle state. Consent + load UI are rendered here too, and
 // clicks on Enable-AI forward as agent.consent commands.
 
+#[allow(dead_code)] // shared SDK file: each crate uses only part of it
 #[path = "../../../../boxes/actor-sdk/actor_sdk.rs"]
 mod sdk;
 
@@ -191,10 +192,9 @@ fn actor_update(mut state: State, event: serde_json::Value) -> State {
                 if let Some(status) = p.get("status").and_then(|s| s.as_str()) {
                     state.load_detail = status.to_string();
                 }
-                if let Some(loaded) = p.get("loaded").and_then(|l| l.as_u64()) {
-                    if let Some(total) = p.get("total").and_then(|t| t.as_u64()) {
-                        if total > 0 {
-                            let pct = loaded * 100 / total;
+                if let Some(loaded) = p.get("loaded").and_then(|l| l.as_u64())
+                    && let Some(total) = p.get("total").and_then(|t| t.as_u64())
+                        && let Some(pct) = (loaded * 100).checked_div(total) {
                             let file = p.get("file").and_then(|f| f.as_str()).unwrap_or("");
                             state.load_detail = if file.is_empty() {
                                 format!("{}%", pct)
@@ -202,8 +202,6 @@ fn actor_update(mut state: State, event: serde_json::Value) -> State {
                                 format!("{}: {}%", file, pct)
                             };
                         }
-                    }
-                }
             }
         }
         "load.error" => {

@@ -5,6 +5,7 @@
 // Actions: CALL actor.skill param=value, INSPECT actor, SAY text, NOTE text, WAIT
 // Output format: "Thought: ...\nAction: ..."
 
+#[allow(dead_code)] // shared SDK file: each crate uses only part of it
 #[path = "../../../../boxes/actor-sdk/actor_sdk.rs"]
 mod sdk;
 
@@ -180,11 +181,10 @@ fn actor_update(mut state: State, event: serde_json::Value) -> State {
                 }
             }
             // Also capture the trigger as an observation
-            if let Some(trigger) = event.get("trigger").and_then(|t| t.as_str()) {
-                if !trigger.is_empty() {
+            if let Some(trigger) = event.get("trigger").and_then(|t| t.as_str())
+                && !trigger.is_empty() {
                     add_observation(&mut state, &format!("[trigger] {}", trigger));
                 }
-            }
             // Start reasoning cycle
             state.cycle_count = 0;
             start_reasoning(&mut state);
@@ -561,10 +561,10 @@ fn parse_output(text: &str) -> (String, ParsedAction) {
 
     for line in text.lines() {
         let trimmed = line.trim();
-        if trimmed.starts_with("Thought:") {
-            thought = trimmed[8..].trim().to_string();
-        } else if trimmed.starts_with("Action:") {
-            action_line = trimmed[7..].trim().to_string();
+        if let Some(rest) = trimmed.strip_prefix("Thought:") {
+            thought = rest.trim().to_string();
+        } else if let Some(rest) = trimmed.strip_prefix("Action:") {
+            action_line = rest.trim().to_string();
         }
     }
 
@@ -579,8 +579,8 @@ fn parse_output(text: &str) -> (String, ParsedAction) {
 fn parse_action(line: &str) -> ParsedAction {
     let trimmed = line.trim();
 
-    if trimmed.starts_with("CALL ") {
-        let rest = trimmed[5..].trim();
+    if let Some(rest) = trimmed.strip_prefix("CALL ") {
+        let rest = rest.trim();
         // Parse: actor.skill param1=value1 param2=value2
         let parts: Vec<&str> = rest.splitn(2, ' ').collect();
         let actor_skill = parts[0];
@@ -596,14 +596,14 @@ fn parse_action(line: &str) -> ParsedAction {
             // No dot — treat entire thing as actor_id, empty skill
             ParsedAction::Call { actor_id: actor_skill.to_string(), skill_name: String::new(), params: vec![] }
         }
-    } else if trimmed.starts_with("INSPECT ") {
-        let actor_id = trimmed[8..].trim().to_string();
+    } else if let Some(rest) = trimmed.strip_prefix("INSPECT ") {
+        let actor_id = rest.trim().to_string();
         ParsedAction::Inspect { actor_id }
-    } else if trimmed.starts_with("SAY ") {
-        let text = trimmed[4..].to_string();
+    } else if let Some(rest) = trimmed.strip_prefix("SAY ") {
+        let text = rest.to_string();
         ParsedAction::Say { text }
-    } else if trimmed.starts_with("NOTE ") {
-        let text = trimmed[5..].to_string();
+    } else if let Some(rest) = trimmed.strip_prefix("NOTE ") {
+        let text = rest.to_string();
         ParsedAction::Note { text }
     } else if trimmed == "WAIT" {
         ParsedAction::Wait
@@ -800,25 +800,24 @@ fn format_action_summary(action: &ParsedAction) -> String {
     }
 }
 
-fn humanize_action(action: &str, result: &str) -> String {
-    if action.starts_with("SAY ") {
-        return action[4..].to_string();
+fn humanize_action(action: &str, _result: &str) -> String {
+    if let Some(rest) = action.strip_prefix("SAY ") {
+        return rest.to_string();
     }
-    if action.starts_with("CALL ") {
-        let rest = &action[5..];
+    if let Some(rest) = action.strip_prefix("CALL ") {
         // Translate common patterns
         if rest.contains("start_bot_game") { return "Started a game".to_string(); }
-        if rest.contains("make_move") { return format!("Played a move"); }
+        if rest.contains("make_move") { return "Played a move".to_string(); }
         if rest.contains("publish") { return "Published a post".to_string(); }
         if rest.contains("play") { return "Playing audio".to_string(); }
         // Generic
         return format!("Used {}", rest.split('.').next().unwrap_or(rest));
     }
-    if action.starts_with("INSPECT ") {
-        return format!("Checked {}", &action[8..]);
+    if let Some(rest) = action.strip_prefix("INSPECT ") {
+        return format!("Checked {}", rest);
     }
-    if action.starts_with("NOTE ") {
-        return format!("Noted: {}", &action[5..]);
+    if let Some(rest) = action.strip_prefix("NOTE ") {
+        return format!("Noted: {}", rest);
     }
     if action == "WAIT" || action == "ERROR" {
         return String::new(); // Skip these

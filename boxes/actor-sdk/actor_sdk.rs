@@ -16,13 +16,13 @@ pub struct ActorOutput {
 
 // --- ABI exports ---
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn alloc(len: u32) -> *mut u8 {
     let layout = Layout::from_size_align(len as usize, 1).unwrap();
     unsafe { std_alloc(layout) }
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn dealloc(ptr: *mut u8, len: u32) {
     let layout = Layout::from_size_align(len as usize, 1).unwrap();
     unsafe { std_dealloc(ptr, layout) }
@@ -30,7 +30,7 @@ pub extern "C" fn dealloc(ptr: *mut u8, len: u32) {
 
 /// Initialize the Actor with a config JSON. Returns a state handle.
 /// The state handle is a pointer to [len: u32 LE][json_bytes] in linear memory.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn init(config_ptr: *mut u8, config_len: u32) -> u32 {
     let config_bytes = unsafe { std::slice::from_raw_parts(config_ptr, config_len as usize) };
     let config_str = match std::str::from_utf8(config_bytes) {
@@ -47,7 +47,7 @@ pub extern "C" fn init(config_ptr: *mut u8, config_len: u32) -> u32 {
 }
 
 /// Handle an event. Takes current state handle + event JSON. Returns new state handle.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn update(state_handle: u32, event_ptr: *mut u8, event_len: u32) -> u32 {
     let event_bytes = unsafe { std::slice::from_raw_parts(event_ptr, event_len as usize) };
     let event_str = match std::str::from_utf8(event_bytes) {
@@ -72,7 +72,7 @@ pub extern "C" fn update(state_handle: u32, event_ptr: *mut u8, event_len: u32) 
 }
 
 /// Render the current state. Returns packed (ptr << 32 | len) as u64.
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "C" fn render(state_handle: u32) -> u64 {
     let state: super::State = match load_state(state_handle) {
         Some(s) => s,

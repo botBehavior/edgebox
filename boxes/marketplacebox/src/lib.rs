@@ -2,8 +2,10 @@
 // Renders a browsable catalog of community-shared Actors.
 // Supports search, filtering, install, publish, and P2P sharing.
 
+#[allow(dead_code)] // shared SDK file: each crate uses only part of it
 #[path = "../../../boxes/sdk/box_sdk.rs"]
 mod sdk;
+#[allow(dead_code)] // shared SDK file: each crate uses only part of it
 #[path = "../../../boxes/sdk/escape.rs"]
 mod escape;
 
@@ -30,6 +32,7 @@ struct CatalogItem {
     #[serde(default)]
     author: String,
     #[serde(default)]
+    #[allow(dead_code)] // part of the record schema, not rendered yet
     published_at: Option<String>,
     #[serde(default)]
     version: u32,

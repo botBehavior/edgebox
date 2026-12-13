@@ -2,6 +2,7 @@
 // State machine: manages play/pause state and track info.
 // Uses command output channel for audio resource management.
 
+#[allow(dead_code)] // shared SDK file: each crate uses only part of it
 #[path = "../../../../boxes/actor-sdk/actor_sdk.rs"]
 mod sdk;
 

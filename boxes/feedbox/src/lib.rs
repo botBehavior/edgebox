@@ -2,10 +2,13 @@
 // Renders aggregated posts from subscribed users.
 // Never executes foreign Box logic — renders Matter with local Views only.
 
+#[allow(dead_code)] // shared SDK file: each crate uses only part of it
 #[path = "../../../boxes/sdk/box_sdk.rs"]
 mod sdk;
+#[allow(dead_code)] // shared SDK file: each crate uses only part of it
 #[path = "../../../boxes/sdk/escape.rs"]
 mod escape;
+#[allow(dead_code)] // shared SDK file: each crate uses only part of it
 #[path = "../../../boxes/sdk/rich.rs"]
 mod rich;
 
@@ -85,7 +88,7 @@ fn render_page(input: sdk::Input) -> String {
     });
 
     let is_logged_in = input.viewer.is_owner;
-    let viewer = feed.viewer_username.as_deref().unwrap_or("");
+    let _viewer = feed.viewer_username.as_deref().unwrap_or("");
 
     let mut html = String::with_capacity(8192);
 

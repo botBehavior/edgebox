@@ -1,6 +1,7 @@
 // Chat Actor — P2P live text chat via peer.connect/send/message commands.
 // Two-party ephemeral chat. Conversation history persists as Matter on disconnect.
 
+#[allow(dead_code)] // shared SDK file: each crate uses only part of it
 #[path = "../../../../boxes/actor-sdk/actor_sdk.rs"]
 mod sdk;
 
@@ -233,9 +234,7 @@ pub fn actor_render(state: &State) -> ActorOutput {
             html.push_str("<div style=\"flex:1;display:flex;align-items:center;justify-content:center;flex-direction:column;gap:1rem;color:#6b7280\">");
             html.push_str("<div style=\"font-size:2rem\">&#x1F4AC;</div>");
             html.push_str("<div style=\"font-size:0.9rem\">Start a conversation</div>");
-            html.push_str(&format!(
-                "<button data-actor-event='{{\"type\":\"click\",\"target\":\"connect\"}}' style=\"padding:0.6rem 1.5rem;border:none;border-radius:8px;background:#2563eb;color:#fff;font-size:0.9rem;font-weight:500;cursor:pointer\">Connect</button>"
-            ));
+            html.push_str("<button data-actor-event='{\"type\":\"click\",\"target\":\"connect\"}' style=\"padding:0.6rem 1.5rem;border:none;border-radius:8px;background:#2563eb;color:#fff;font-size:0.9rem;font-weight:500;cursor:pointer\">Connect</button>");
             html.push_str("</div>");
         }
         Phase::Waiting => {
@@ -336,8 +335,8 @@ pub fn actor_render(state: &State) -> ActorOutput {
     // --- Commands ---
 
     // Send pending message to peer
-    if state.phase == Phase::Connected {
-        if let Some(ref pending) = state.pending_send {
+    if state.phase == Phase::Connected
+        && let Some(ref pending) = state.pending_send {
             commands.push(serde_json::json!({
                 "type": "peer.send",
                 "payload": {
@@ -348,7 +347,6 @@ pub fn actor_render(state: &State) -> ActorOutput {
                 }
             }));
         }
-    }
 
     // Publish conversation as matter on save (one-shot)
     if state.publish_pending && !state.messages.is_empty() {

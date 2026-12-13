@@ -770,10 +770,13 @@ ${inner}
     html.push_str("</style>");`;
   }
 
-  return `#[path = "../../../sdk/box_sdk.rs"]
+  return `#[allow(dead_code)]
+#[path = "../../../sdk/box_sdk.rs"]
 mod sdk;
+#[allow(dead_code)]
 #[path = "../../../sdk/escape.rs"]
 mod escape;
+#[allow(dead_code)]
 #[path = "../../../sdk/rich.rs"]
 mod rich;
 

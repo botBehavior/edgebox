@@ -2,6 +2,7 @@
 // Validates: event bus (consumes platform.visitor), capability protocol,
 // dual render mode (owner vs visitor), and agent state sync.
 
+#[allow(dead_code)] // shared SDK file: each crate uses only part of it
 #[path = "../../../../boxes/actor-sdk/actor_sdk.rs"]
 mod sdk;
 
@@ -14,13 +15,6 @@ struct State {
     is_owner: bool,
 }
 
-fn escape_html(s: &str) -> String {
-    s.replace('&', "&amp;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;")
-        .replace('"', "&quot;")
-        .replace('\'', "&#39;")
-}
 
 fn actor_init(config: serde_json::Value) -> State {
     let is_owner = match (config.get("username"), config.get("pageOwner")) {
@@ -35,16 +29,12 @@ fn actor_init(config: serde_json::Value) -> State {
 
 fn actor_update(mut state: State, event: serde_json::Value) -> State {
     let event_type = event.get("type").and_then(|t| t.as_str()).unwrap_or("");
-    match event_type {
-        "platform.visitor" => {
-            state.visits += 1;
-            if let Some(viewer) = event.get("viewer") {
-                if let Some(is_owner) = viewer.get("isOwner").and_then(|v| v.as_bool()) {
-                    state.is_owner = is_owner;
-                }
+    if event_type == "platform.visitor" {
+        state.visits += 1;
+        if let Some(viewer) = event.get("viewer")
+            && let Some(is_owner) = viewer.get("isOwner").and_then(|v| v.as_bool()) {
+                state.is_owner = is_owner;
             }
-        }
-        _ => {}
     }
     state
 }

@@ -15,7 +15,7 @@ pub fn render_post_content(content: &str, facets: &[Facet]) -> String {
     }
 
     // Sort by byte_start; non-overlapping assumption matches atproto's spec.
-    let mut sorted: Vec<Facet> = facets.iter().cloned().collect();
+    let mut sorted: Vec<Facet> = facets.to_vec();
     sorted.sort_by_key(|f| f.byte_start);
 
     let bytes = content.as_bytes();
@@ -29,11 +29,10 @@ pub fn render_post_content(content: &str, facets: &[Facet]) -> String {
             continue; // skip overlapping or malformed
         }
         // Plain text before this facet.
-        if start > cursor {
-            if let Ok(slice) = std::str::from_utf8(&bytes[cursor..start]) {
+        if start > cursor
+            && let Ok(slice) = std::str::from_utf8(&bytes[cursor..start]) {
                 out.push_str(&escape_html(slice));
             }
-        }
         // Facet body.
         let span_text = std::str::from_utf8(&bytes[start..end])
             .unwrap_or("")
@@ -43,11 +42,10 @@ pub fn render_post_content(content: &str, facets: &[Facet]) -> String {
     }
 
     // Trailing plain text after the last facet.
-    if cursor < bytes.len() {
-        if let Ok(slice) = std::str::from_utf8(&bytes[cursor..]) {
+    if cursor < bytes.len()
+        && let Ok(slice) = std::str::from_utf8(&bytes[cursor..]) {
             out.push_str(&escape_html(slice));
         }
-    }
 
     out
 }
@@ -64,14 +62,13 @@ fn render_facet_span(facet: &Facet, body: &str) -> String {
         }
         "mention" => {
             // Prefer a resolved handle if present, else DID, else span as plain.
-            if let Some(handle) = facet.handle.as_deref() {
-                if !handle.is_empty() {
+            if let Some(handle) = facet.handle.as_deref()
+                && !handle.is_empty() {
                     return format!(
                         "<a class=\"lb-facet-mention\" href=\"/@{}\">{}</a>",
                         escape_html(handle), escaped,
                     );
                 }
-            }
             format!("<span class=\"lb-facet-mention\">{}</span>", escaped)
         }
         "tag" => {
@@ -147,23 +144,21 @@ fn render_quote(embed: &Embed) -> String {
     let mut out = String::from("<div class=\"lb-embed lb-embed-quote lb-quote-hydrated\">");
     if let Some(author) = &embed.quoted_author {
         out.push_str("<header class=\"lb-quote-author\">");
-        if let Some(avatar) = author.avatar_url.as_deref() {
-            if !avatar.is_empty() {
+        if let Some(avatar) = author.avatar_url.as_deref()
+            && !avatar.is_empty() {
                 out.push_str(&format!(
                     "<img class=\"lb-avatar lb-avatar-sm\" src=\"{}\" alt=\"\">",
                     sanitize_url(avatar),
                 ));
             }
-        }
         let display = author.display_name.as_deref().unwrap_or_else(|| author.handle.as_deref().unwrap_or(""));
         if !display.is_empty() {
             out.push_str(&format!("<span class=\"lb-name\">{}</span>", escape_html(display)));
         }
-        if let Some(handle) = author.handle.as_deref() {
-            if !handle.is_empty() {
+        if let Some(handle) = author.handle.as_deref()
+            && !handle.is_empty() {
                 out.push_str(&format!(" <span class=\"lb-handle\">@{}</span>", escape_html(handle)));
             }
-        }
         out.push_str("</header>");
     }
     out.push_str("<div class=\"lb-quote-text\">");
@@ -183,26 +178,24 @@ pub fn render_post_article(post: &super::sdk::Post) -> String {
     html.push_str(&render_repost_banner(post));
     if let Some(author) = &post.author {
         html.push_str("<header class=\"lb-post-author\">");
-        if let Some(avatar) = author.avatar_url.as_deref() {
-            if !avatar.is_empty() {
+        if let Some(avatar) = author.avatar_url.as_deref()
+            && !avatar.is_empty() {
                 html.push_str(&format!(
                     "<img class=\"lb-avatar\" src=\"{}\" alt=\"\">",
                     sanitize_url(avatar),
                 ));
             }
-        }
         let display = author.display_name.as_deref().unwrap_or_else(|| author.handle.as_deref().unwrap_or(""));
         if !display.is_empty() {
             html.push_str(&format!("<span class=\"lb-name\">{}</span>", escape_html(display)));
         }
-        if let Some(handle) = author.handle.as_deref() {
-            if !handle.is_empty() {
+        if let Some(handle) = author.handle.as_deref()
+            && !handle.is_empty() {
                 html.push_str(&format!(
                     " <span class=\"lb-handle\">@{}</span>",
                     escape_html(handle),
                 ));
             }
-        }
         html.push_str("</header>");
     }
     if !post.title.is_empty() {

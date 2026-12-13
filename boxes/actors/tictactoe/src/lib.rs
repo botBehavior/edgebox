@@ -1,6 +1,7 @@
 // Tic-Tac-Toe Actor — Bot or Peer mode
 // Composable Actor with P2P multiplayer via peer.connect/send/message commands.
 
+#[allow(dead_code)] // shared SDK file: each crate uses only part of it
 #[path = "../../../../boxes/actor-sdk/actor_sdk.rs"]
 mod sdk;
 
@@ -259,14 +260,13 @@ pub fn actor_render(state: &State) -> ActorOutput {
             }
 
             // Peer mode: send our last move to opponent
-            if state.mode == Mode::Peer && state.peer_connected {
-                if let Some(mv) = state.last_move {
+            if state.mode == Mode::Peer && state.peer_connected
+                && let Some(mv) = state.last_move {
                     commands.push(serde_json::json!({
                         "type": "peer.send",
                         "payload": { "move": mv }
                     }));
                 }
-            }
 
             // Peer connect for joining player
             if state.mode == Mode::Peer && !state.peer_connected && !state.waiting {
@@ -296,7 +296,7 @@ pub fn actor_render(state: &State) -> ActorOutput {
                         format!("{} drew with {} in Tic-Tac-Toe", player, opponent),
                         format!("{} and {} played to a draw", player, opponent),
                     ),
-                    (w, _) => (
+                    (_w, _) => (
                         format!("{} lost to {} in Tic-Tac-Toe", player, opponent),
                         format!("{} was defeated by {}", player, opponent),
                     ),

@@ -3,6 +3,7 @@
 // Routes platform events to target actors based on owner-configured subscriptions.
 // Owns the model consent/loading UX — once loaded, all inference actors benefit.
 
+#[allow(dead_code)] // shared SDK file: each crate uses only part of it
 #[path = "../../../../boxes/actor-sdk/actor_sdk.rs"]
 mod sdk;
 
@@ -152,11 +153,10 @@ fn actor_update(mut state: State, event: serde_json::Value) -> State {
                     state.route_count = 0;
                 }
                 t if t.starts_with("toggle-sub-") => {
-                    if let Ok(idx) = t[11..].parse::<usize>() {
-                        if let Some(sub) = state.subscriptions.get_mut(idx) {
+                    if let Ok(idx) = t[11..].parse::<usize>()
+                        && let Some(sub) = state.subscriptions.get_mut(idx) {
                             sub.enabled = !sub.enabled;
                         }
-                    }
                 }
                 _ => {}
             }
@@ -172,18 +172,15 @@ fn actor_update(mut state: State, event: serde_json::Value) -> State {
                     state.load_detail = status_text.to_string();
                 }
                 // Download percentage (integer math only)
-                if let Some(loaded) = progress.get("loaded").and_then(|l| l.as_u64()) {
-                    if let Some(total) = progress.get("total").and_then(|t| t.as_u64()) {
-                        if total > 0 {
-                            let pct = loaded * 100 / total;
+                if let Some(loaded) = progress.get("loaded").and_then(|l| l.as_u64())
+                    && let Some(total) = progress.get("total").and_then(|t| t.as_u64())
+                        && let Some(pct) = (loaded * 100).checked_div(total) {
                             if let Some(file) = progress.get("file").and_then(|f| f.as_str()) {
                                 state.load_detail = format!("{}: {}%", file, pct);
                             } else {
                                 state.load_detail = format!("{}%", pct);
                             }
                         }
-                    }
-                }
             }
             let status = event.get("status").and_then(|s| s.as_str()).unwrap_or("");
             match status {

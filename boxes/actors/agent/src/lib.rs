@@ -19,6 +19,7 @@
 // agent.directive — those were coordination between the 4 old actors and
 // are now just function calls / state transitions.
 
+#[allow(dead_code)] // shared SDK file: each crate uses only part of it
 #[path = "../../../../boxes/actor-sdk/actor_sdk.rs"]
 mod sdk;
 
@@ -304,8 +305,8 @@ fn actor_init(config: serde_json::Value) -> State {
     // the previous serialized state via `config.restoredState`. We rehydrate
     // it, then overlay the fresh per-page context (owner, directory, pageData).
     // Transient in-flight fields are reset so we don't resume stale inference.
-    if let Some(restored) = config.get("restoredState") {
-        if let Ok(mut state) = serde_json::from_value::<State>(restored.clone()) {
+    if let Some(restored) = config.get("restoredState")
+        && let Ok(mut state) = serde_json::from_value::<State>(restored.clone()) {
             state.is_owner = is_owner;
             state.username = username;
             state.page_owner = page_owner;
@@ -324,7 +325,6 @@ fn actor_init(config: serde_json::Value) -> State {
             state.request_id.clear();
             return state;
         }
-    }
 
     State {
         is_owner,
@@ -424,18 +424,15 @@ fn actor_update(mut state: State, event: serde_json::Value) -> State {
                 if let Some(status_text) = progress.get("status").and_then(|s| s.as_str()) {
                     state.load_detail = status_text.to_string();
                 }
-                if let Some(loaded) = progress.get("loaded").and_then(|l| l.as_u64()) {
-                    if let Some(total) = progress.get("total").and_then(|t| t.as_u64()) {
-                        if total > 0 {
-                            let pct = loaded * 100 / total;
+                if let Some(loaded) = progress.get("loaded").and_then(|l| l.as_u64())
+                    && let Some(total) = progress.get("total").and_then(|t| t.as_u64())
+                        && let Some(pct) = (loaded * 100).checked_div(total) {
                             if let Some(file) = progress.get("file").and_then(|f| f.as_str()) {
                                 state.load_detail = format!("{}: {}%", file, pct);
                             } else {
                                 state.load_detail = format!("{}%", pct);
                             }
                         }
-                    }
-                }
             }
             let status = event.get("status").and_then(|s| s.as_str()).unwrap_or("");
             match status {
@@ -885,9 +882,7 @@ fn compose_prompt(state: &State) -> String {
     let equipped_count: usize = state.equipped_directory.iter().map(|a| a.skills.len()).sum();
     let page_count: usize = state.page_directory.iter().map(|a| a.skills.len()).sum();
     prompt.push_str("## What You Have Access To\n");
-    prompt.push_str(&format!(
-        "- The page owner's profile (bio, follower/following counts, join date, pinned post)\n"
-    ));
+    prompt.push_str("- The page owner's profile (bio, follower/following counts, join date, pinned post)\n");
     prompt.push_str(&format!(
         "- The page owner's recent posts ({}), replies ({}), and likes ({})\n",
         state.owner_posts.len(), state.owner_replies.len(), state.owner_likes.len()
@@ -987,11 +982,10 @@ fn compose_prompt(state: &State) -> String {
             "- {} followers, {} following, {} posts\n",
             p.followers_count, p.follows_count, p.posts_count
         ));
-        if let Some(joined) = &p.joined_at {
-            if joined.len() >= 7 {
+        if let Some(joined) = &p.joined_at
+            && joined.len() >= 7 {
                 prompt.push_str(&format!("- Joined: {}\n", &joined[..7]));
             }
-        }
         if !p.pinned_post_text.is_empty() {
             prompt.push_str(&format!("- Pinned post: {}\n", truncate(&p.pinned_post_text, 120)));
         }
@@ -1120,10 +1114,10 @@ fn parse_output(text: &str) -> (String, ParsedAction) {
     let mut action_line = String::new();
     for line in text.lines() {
         let trimmed = line.trim();
-        if trimmed.starts_with("Thought:") {
-            thought = trimmed[8..].trim().to_string();
-        } else if trimmed.starts_with("Action:") {
-            action_line = trimmed[7..].trim().to_string();
+        if let Some(rest) = trimmed.strip_prefix("Thought:") {
+            thought = rest.trim().to_string();
+        } else if let Some(rest) = trimmed.strip_prefix("Action:") {
+            action_line = rest.trim().to_string();
         }
     }
     if !action_line.is_empty() {
@@ -1187,8 +1181,8 @@ fn parse_namespaced_actor(s: &str) -> (Option<ToolNamespace>, String) {
 
 fn parse_action(line: &str) -> ParsedAction {
     let trimmed = line.trim();
-    if trimmed.starts_with("CALL ") {
-        let rest = trimmed[5..].trim();
+    if let Some(rest) = trimmed.strip_prefix("CALL ") {
+        let rest = rest.trim();
         let parts: Vec<&str> = rest.splitn(2, ' ').collect();
         let head = parts[0];
         let param_str = if parts.len() > 1 { parts[1] } else { "" };
@@ -1207,17 +1201,16 @@ fn parse_action(line: &str) -> ParsedAction {
             let (namespace, actor_id) = parse_namespaced_actor(head);
             ParsedAction::Call { namespace, actor_id, skill_name: String::new(), params: vec![] }
         }
-    } else if trimmed.starts_with("INSPECT ") {
-        let target = trimmed[8..].trim();
+    } else if let Some(rest) = trimmed.strip_prefix("INSPECT ") {
+        let target = rest.trim();
         let (namespace, actor_id) = parse_namespaced_actor(target);
         ParsedAction::Inspect { namespace, actor_id }
-    } else if trimmed.starts_with("SAY ") {
-        ParsedAction::Say { text: trimmed[4..].to_string() }
-    } else if trimmed.starts_with("NOTE ") {
-        ParsedAction::Note { text: trimmed[5..].to_string() }
-    } else if trimmed == "WAIT" {
-        ParsedAction::Wait
+    } else if let Some(rest) = trimmed.strip_prefix("SAY ") {
+        ParsedAction::Say { text: rest.to_string() }
+    } else if let Some(rest) = trimmed.strip_prefix("NOTE ") {
+        ParsedAction::Note { text: rest.to_string() }
     } else {
+        // "WAIT", or anything we don't recognise, means wait.
         ParsedAction::Wait
     }
 }
@@ -1393,21 +1386,6 @@ fn format_action_summary(action: &ParsedAction) -> String {
     }
 }
 
-fn humanize_action(action: &str, _result: &str) -> String {
-    if action.starts_with("SAY ") { return action[4..].to_string(); }
-    if action.starts_with("CALL ") {
-        let rest = &action[5..];
-        if rest.contains("start_bot_game") { return "Started a game".to_string(); }
-        if rest.contains("make_move") { return "Played a move".to_string(); }
-        if rest.contains("publish") { return "Published a post".to_string(); }
-        if rest.contains("play") { return "Playing audio".to_string(); }
-        return format!("Used {}", rest.split('.').next().unwrap_or(rest));
-    }
-    if action.starts_with("INSPECT ") { return format!("Checked {}", &action[8..]); }
-    if action.starts_with("NOTE ") { return format!("Noted: {}", &action[5..]); }
-    if action == "WAIT" || action == "ERROR" { return String::new(); }
-    action.to_string()
-}
 
 // Pull the page owner's profile + own posts/replies/likes out of
 // config.pageData. Injected by browser_runner from the Box's input JSON.

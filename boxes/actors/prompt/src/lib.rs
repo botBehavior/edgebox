@@ -2,6 +2,7 @@
 // Emits inference.complete, receives streamed tokens, renders live output.
 // Dual render: owner gets input + output, visitor sees AI-powered badge.
 
+#[allow(dead_code)] // shared SDK file: each crate uses only part of it
 #[path = "../../../../boxes/actor-sdk/actor_sdk.rs"]
 mod sdk;
 

@@ -2,8 +2,10 @@
 // Platform tooling: direct-manipulation editor with live preview,
 // floating toolbar, inline editing, theme overlay, undo/redo.
 
+#[allow(dead_code)] // shared SDK file: each crate uses only part of it
 #[path = "../../../boxes/sdk/box_sdk.rs"]
 mod sdk;
+#[allow(dead_code)] // shared SDK file: each crate uses only part of it
 #[path = "../../../boxes/sdk/escape.rs"]
 mod escape;
 
