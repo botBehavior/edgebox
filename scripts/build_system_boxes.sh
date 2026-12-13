@@ -19,6 +19,7 @@ build "$B/generated/default-atproto" "$D/default-atproto.wasm"
 build "$B/dslbox"                    "$D/_dslbox.wasm"
 build "$B/feedbox"                   "$D/_feedbox.wasm"
 build "$B/marketplacebox"            "$D/_marketplacebox.wasm"
+build "$B/layoutbox"                 "$D/layout.wasm"
 
 echo "=== Rebuilding actors ==="
 for dir in "$B"/actors/*/; do

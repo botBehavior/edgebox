@@ -4,9 +4,13 @@ use serde::{Deserialize, Serialize};
 
 // --- Data types matching Host API v1 (camelCase JSON ↔ snake_case Rust) ---
 
+/// `L` is the type of the optional `layout` field. Boxes that don't draw
+/// layouts keep the default, `IgnoredAny`, which skips the value without
+/// storing it, so they pay nothing for the field. The layout interpreter Box
+/// (boxes/layoutbox) uses `Input<serde_json::Value>` to read the spec.
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct Input {
+pub struct Input<L = serde::de::IgnoredAny> {
     #[serde(rename = "_version")]
     pub version: String,
     pub profile: Profile,
@@ -17,6 +21,14 @@ pub struct Input {
     pub likes: Vec<Post>,
     pub links: Vec<Link>,
     pub viewer: Viewer,
+    /// Layout spec for the layout interpreter Box. The host sends the
+    /// user's validated, sanitized layout here when the page has one.
+    #[serde(default = "no_layout")]
+    pub layout: Option<L>,
+}
+
+fn no_layout<L>() -> Option<L> {
+    None
 }
 
 #[derive(Deserialize, Default)]
@@ -198,7 +210,9 @@ pub extern "C" fn render(ptr: *mut u8, len: u32) -> u64 {
         Err(e) => return pack_error(&format!("Invalid UTF-8 input: {}", e)),
     };
 
-    let input: Input = match serde_json::from_str(input_str) {
+    // The Input type (and so how `layout` is read) comes from the Box's
+    // render_page signature.
+    let input = match serde_json::from_str(input_str) {
         Ok(i) => i,
         Err(e) => return pack_error(&format!("Invalid input JSON: {}", e)),
     };
